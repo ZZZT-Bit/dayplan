@@ -1,49 +1,50 @@
-/* 今日 · 离线缓存 */
-const CACHE = 'dayplan-v1';
-const ASSETS = [
-  './',
-  './index.html',
-  './manifest.json',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/maskable-192.png',
-  './icons/maskable-512.png',
-  './icons/apple-touch-icon.png'
-];
+/* 同一域名下可能还有其他 GitHub Pages 应用，只管理本路径的缓存。 */
+const SCOPE = self.registration.scope;
+const PREFIX = 'dayplan-' + SCOPE + ':';
+const CACHE = PREFIX + 'v2';
+const SHELL = new URL('index.html', SCOPE).href;
+const ASSETS = ['index.html', 'manifest.json', 'icons/maskable-192.png', 'icons/maskable-512.png']
+  .map(path => new URL(path, SCOPE).href);
 
-self.addEventListener('install', e => {
-  e.waitUntil(
-    caches.open(CACHE)
-      .then(c => c.addAll(ASSETS))
-      .then(() => self.skipWaiting())
-      .catch(() => self.skipWaiting())
-  );
+self.addEventListener('install', event => {
+  // 缓存不完整时让安装失败，保留仍可用的旧版本。
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await cache.addAll(ASSETS.map(url => new Request(url, {cache: 'reload'})));
+    await self.skipWaiting();
+  })());
 });
 
-self.addEventListener('activate', e => {
-  e.waitUntil(
-    caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
-      .then(() => self.clients.claim())
-  );
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys
+      .filter(key => (key.startsWith(PREFIX) && key !== CACHE) || key === 'dayplan-v1')
+      .map(key => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
 
-/* 网络优先，失败回落缓存：保证更新能拿到，断网也能开 */
-self.addEventListener('fetch', e => {
-  const req = e.request;
+self.addEventListener('fetch', event => {
+  const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;
+  url.search = '';
+  // 首页的两种入口共享一份缓存。其他资源失败时不能拿 HTML 冒充。
+  const key = url.href === SCOPE ? SHELL : url.href;
+  if (!ASSETS.includes(key)) return;
 
-  e.respondWith(
-    fetch(req)
-      .then(res => {
-        if (res && res.status === 200 && res.type === 'basic') {
-          const copy = res.clone();
-          caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});
-        }
-        return res;
-      })
-      .catch(() => caches.match(req).then(hit => hit || caches.match('./index.html')))
-  );
+  const network = fetch(req);
+  event.waitUntil(network.then(async res => {
+    if (res.status !== 200 || res.type !== 'basic' || res.redirected) return;
+    const copy = res.clone();
+    const cache = await caches.open(CACHE);
+    await cache.put(key, copy);
+  }).catch(() => {}));
+  event.respondWith((async () => {
+    const res = await network.catch(() => null);
+    if (res && res.status < 500) return res;
+    const cache = await caches.open(CACHE);
+    return (await cache.match(key)) || res || Response.error();
+  })());
 });

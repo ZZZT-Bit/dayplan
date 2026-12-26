@@ -2,15 +2,15 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="今日">
 <meta name="theme-color" content="#f6f6f4">
 <title>今日</title>
-<link rel="icon" href="icons/icon-192.png">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/maskable-192.png">
+<link rel="apple-touch-icon" href="icons/maskable-192.png">
 <link rel="manifest" href="manifest.json">
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -463,7 +463,8 @@ body.subpage{padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 8p
   transform:translate(-50%,10px);background:rgba(28,28,30,.94);color:#fff;font-size:13px;
   padding:10px 16px;border-radius:12px;z-index:90;opacity:0;pointer-events:none;transition:all .22s;
   white-space:nowrap;max-width:90vw;overflow:hidden;text-overflow:ellipsis}
-.toast.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+.toast.on{opacity:1;transform:translate(-50%,0);pointer-events:none}
+.toast.on .undo{pointer-events:auto}
 .toast .undo{margin-left:12px;background:none;border:0;padding:0 2px;color:#6ea8ff;font:inherit;font-weight:700;cursor:pointer}
 </style>
 </head>
@@ -471,12 +472,12 @@ body.subpage{padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 8p
 
 <header id="hd">
   <div class="wrap hd">
-    <button class="iconbtn" id="prevDay">‹</button>
+    <button class="iconbtn" id="prevDay" aria-label="前一天">‹</button>
     <div style="flex:1;min-width:0">
       <div class="day" id="hdDay">今天</div>
       <div class="sub" id="hdSub">—</div>
     </div>
-    <button class="iconbtn" id="nextDay">›</button>
+    <button class="iconbtn" id="nextDay" aria-label="后一天">›</button>
     <button class="iconbtn" id="btnToday" title="回到今天">◎</button>
   </div>
 </header>
@@ -579,7 +580,7 @@ body.subpage{padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 8p
     <div class="form">
       <div class="lbl" style="margin-top:0">这学期的课</div>
       <div class="phint" style="margin:0 0 9px;display:block">
-        一键填进我这张课表（20 条，带周次）。导进去之后每一条都能改、能删。
+        一键导入 20 条带周次的课程，沿用设置中的学期开始日期。
       </div>
       <button class="btn ghost block sm" id="btnMyTable">📥 导入我的课表</button>
     </div>
@@ -590,7 +591,7 @@ body.subpage{padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 8p
       <div class="frow" style="margin-top:9px">
         <button class="btn block sm" id="btnBulk">解析并导入</button>
       </div>
-      <div class="hint">每行一节课。<code>周一</code> / <code>星期三</code> / <code>1</code> 都认；<code>@</code> 后面是地点；<code>-</code>、<code>~</code>、<code>到</code> 都能当时间分隔符。</div>
+      <div class="hint">每行一节课，例如 <code>周一 第1节 高数 @教3-201 1-8周</code>。也可以写 <code>08:00-09:40</code>。周次前留空格，未识别的行会保留在输入框中。</div>
     </div>
   </div>
 
@@ -766,7 +767,7 @@ body.subpage{padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom) + 8p
   </div>
 </div>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status"></div>
 
 <script>
 /* ============================================================
@@ -856,14 +857,14 @@ function weekOfDate(dateStr){
 /* "11-13,15" -> Set{11,12,13,15}；空串 -> null（表示每周都上） */
 function parseWeeks(str){
   if(str==null) return null;
-  const s = String(str).trim();
+  const s = String(str).trim().replace(/\s*[-~—－–到至]\s*/g, '-').replace(/周/g, '');
   if(!s) return null;
   const set = new Set();
   s.split(/[,，、\s]+/).filter(Boolean).forEach(part=>{
     const m = part.match(/^(\d+)\s*[-~—－–到至]\s*(\d+)$/);
     if(m){
       let a=+m[1], b=+m[2]; if(a>b){ const t=a; a=b; b=t; }
-      for(let i=a;i<=b;i++) if(i>0 && i<40) set.add(i);
+      for(let i=Math.max(1,a);i<=Math.min(39,b);i++) set.add(i);
     } else if(/^\d+$/.test(part)){
       const n = +part; if(n>0 && n<40) set.add(n);
     }
@@ -1018,7 +1019,7 @@ function openTodoTime(id){
       '<button class="btn ghost sm" id="ttClear" style="flex:1">取消提醒</button>'+
       '<button class="btn sm" id="ttSave" style="flex:2">设好</button>'+
     '</div>'+
-    '<div class="hint">只有页面开着时才会响。想让手机关掉 App 也响，用「导出整周」进系统日历。</div>';
+    '<div class="hint">待办提醒需要保持页面打开，导出的日历只包含时间安排。</div>';
   $('ttSave').onclick = ()=>{
     const v = $('ttTime').value;
     if(!v){ toast('选个时间'); return; }
@@ -1306,9 +1307,7 @@ function energyBands(pos){
   if(h < 12)  return ['deep','practice','light'];        // 上午：脑子最清醒
   if(h < 14)  return ['light','practice'];               // 午后困倦期
   if(h < 17.5)return ['practice','deep','light'];        // 下午：适合刷题，也还能啃点硬的
-  if(h < 19)  return ['light','practice'];               // 傍晚：收尾
-  if(h < 21)  return ['practice','light'];               // 晚上：只做题和复习
-  return ['light'];                                      // 夜里：只复习
+  return ['light'];                                      // 傍晚开始只复习
 }
 
 /* 这一段紧跟在什么后面？判断疲劳程度 */
@@ -1325,7 +1324,7 @@ function fatigueBefore(gs, fixed){
 }
 
 /* 把这段空档填满。原则：
-   - 一段空档最多放 2 块（否则时间轴碎成渣）
+   - 一段空档最多放 3 块
    - 不留小于 25 分钟的尾巴
    - 深度块至少 45 分钟才有意义 */
 function planGap(gs, ge, ctx, out){
@@ -1333,10 +1332,10 @@ function planGap(gs, ge, ctx, out){
   let placed = 0;
 
   while(ge - pos >= ctx.MIN_BLOCK && placed < 3){
-    if(pos >= ctx.HARD_STOP) break;
-    if(ctx.studyTotal >= ctx.MAX_TOTAL) break;
-
-    const net = (ge - pos) - ctx.BUF;
+    // 每个限制都作用于结束时刻，合并短尾巴也不能越界。
+    const net = Math.min(ge - pos - ctx.BUF, ctx.HARD_STOP - pos,
+                         ctx.MAX_TOTAL - ctx.studyTotal, ctx.BLOCK_CAP);
+    const beforeEvening = Math.min(net, 18*60 - pos);
     if(net < ctx.MIN_BLOCK) break;
 
     const fatigue = fatigueBefore(pos, ctx.fixed);
@@ -1353,25 +1352,15 @@ function planGap(gs, ge, ctx, out){
     // 挑第一个放得下的类型
     let pick = null;
     for(const t of prefs){
-      if(t==='deep'     && net >= 45){ pick = t; break; }
-      if(t==='practice' && net >= 25){ pick = t; break; }
+      if(t==='deep'     && beforeEvening >= 45){ pick = t; break; }
+      if(t==='practice' && beforeEvening >= 30){ pick = t; break; }
       if(t==='light'    && net >= 20){ pick = t; break; }
     }
     if(!pick) break;
 
     const ideal = pick==='deep' ? ctx.DEEP : pick==='practice' ? ctx.PRAC : ctx.LIGHT;
-    let dur = Math.min(ideal, net, ctx.BLOCK_CAP);
-    dur = Math.floor(dur/5)*5;
-
-    // 吃掉尾巴：剩不到 25 分钟就并进来，别留碎片
-    const left = net - dur;
-    if(left > 0 && left < ctx.MIN_BLOCK){
-      dur += left;
-      dur = Math.floor(dur/5)*5;
-    }
-    // 总量不够就缩
-    const room = ctx.MAX_TOTAL - ctx.studyTotal;
-    if(dur > room) dur = Math.floor(room/5)*5;
+    const available = pick==='light' ? net : beforeEvening;
+    const dur = Math.floor((available - ideal < ctx.MIN_BLOCK ? available : ideal)/5)*5;
     // 因为余额不足被砍到 30 分钟以下的，宁可不排——
     // 20 分钟的「刷题」既进不了状态，还会把时间轴切碎
     if(dur < 30) break;
@@ -1423,9 +1412,9 @@ function setEnergy(dateStr, lv){
   if(!state.energy) state.energy = {};
   if(energyOf(dateStr) === lv){ delete state.energy[dateStr]; }
   else state.energy[dateStr] = lv;
-  delete state.days[dateStr];
-  delete state.cleared[dateStr];
-  save(); renderToday(); renderWeek();
+  if(state.days[dateStr]?.length) regen(dateStr);
+  else save();
+  renderToday();
 }
 function energyInfo(dateStr){ return ENERGY[energyOf(dateStr)]; }
 
@@ -1499,11 +1488,24 @@ function tdNoteText(lv){
        : '按「一般」排';
 }
 
-/* 某天安排：有存档用存档，没有就生成并存档 */
-function planOf(dateStr){
+// 课程变动只影响今天及以后、星期和周次都命中的日期。保留手动清空标记。
+function invalidateCourseDays(changes, exceptDate){
+  const today = todayStr();
+  for(const ds of Object.keys(state.days)){
+    if(ds<today || ds===exceptDate) continue;
+    const dow = dowOf(ds), week = weekOfDate(ds);
+    if(changes.some(x=>x.dow===dow && weekHit(x.c.weeks,week))) delete state.days[ds];
+  }
+}
+
+/* 有存档就沿用。无课日由用户主动生成，日历预览不写入存档。 */
+function planOf(dateStr, persist = true){
   if(state.days[dateStr]) return state.days[dateStr];
   if(state.pause || state.cleared[dateStr]) return [];   // 用户清空过，别再自动生成
-  state.days[dateStr] = generatePlan(dateStr);
+  if(!activeCourses(dowOf(dateStr), dateStr).length) return [];
+  const plan = generatePlan(dateStr);
+  if(!persist) return plan;
+  state.days[dateStr] = plan;
   save();
   return state.days[dateStr];
 }
@@ -1748,13 +1750,15 @@ function renderToday(){
   const weekTotal = Object.values(state.week).reduce((a,x)=>a+(x?x.length:0),0);
   const wk = weekOfDate(dateStr);
   const active = activeCourses(dw, dateStr);
-  const blocks = (active.length || state.days[dateStr]) ? planOf(dateStr) : [];
+  const blocks = planOf(dateStr);
 
   // header
   const dt = parseYmd(dateStr);
-  $('hdDay').textContent = isToday ? '今天' : (dt.getMonth()+1)+'月'+dt.getDate()+'日';
-  const md = (dt.getMonth()+1)+'/'+dt.getDate();
-  $('hdSub').textContent = md + ' · ' + WEEK_FULL[dw-1] + ' · 第'+wk+'周' + (isToday ? ' · ' + m2t(nowMin()) : '');
+  if($('pgToday').classList.contains('on')){
+    $('hdDay').textContent = isToday ? '今天' : (dt.getMonth()+1)+'月'+dt.getDate()+'日';
+    const md = (dt.getMonth()+1)+'/'+dt.getDate();
+    $('hdSub').textContent = md + ' · ' + WEEK_FULL[dw-1] + ' · 第'+wk+'周' + (isToday ? ' · ' + m2t(nowMin()) : '');
+  }
   $('btnToday').classList.toggle('on', isToday);
 
   // banner
@@ -1762,7 +1766,7 @@ function renderToday(){
   if(!weekTotal){
     ban.innerHTML = '<div class="banner"><span>📋</span><span>还没录课表。录一次<b>每周固定课</b>，之后每天自动套用。</span><button id="bnGo">去录入</button></div>';
   } else if(!active.length && isToday){
-    ban.innerHTML = '<div class="banner"><span>☀️</span><span>'+WEEK[dw-1]+' 第'+wk+'周没有课，整天都是空闲。</span><button id="bnGo">加一节课</button></div>';
+    ban.innerHTML = '<div class="banner"><span>☀️</span><span>'+WEEK[dw-1]+' 第'+wk+'周没有课。</span><button id="bnGo">加一节课</button></div>';
   } else {
     ban.innerHTML = '';
   }
@@ -1849,8 +1853,8 @@ function renderToday(){
   const cr = $('btnClearDay');
   if(cr) cr.style.display = blocks.length ? '' : 'none';
   if(!blocks.length){
-    if(cleared && (active.length || weekTotal)){
-      tl.innerHTML = '<div class="empty"><div class="big">◷</div>这天的安排已清空。'+
+    if(cleared || weekTotal){
+      tl.innerHTML = '<div class="empty"><div class="big">◷</div>'+(cleared ? '这天的安排已清空。' : '这天没有课，可以自由安排。')+
         '<div style="margin-top:16px"><button class="btn sm" id="empRegen">✨ 智能安排</button></div></div>';
     } else {
       tl.innerHTML = '<div class="empty"><div class="big">◷</div>这一天还没有安排。<br>先到「课表」录入每周固定课程。'+
@@ -1951,6 +1955,8 @@ function nowMin(){ const d=new Date(); return d.getHours()*60+d.getMinutes()+d.g
 
 function updateNowBar(blocks, isToday){
   const nb = $('nowbar');
+  nb.dataset.curid = '';
+  nb.classList.remove('clickable');
   if(!isToday){ nb.style.display='none'; document.body.classList.remove('has-now'); return; }
   const nm = nowMin();
   const cur = blocks.find(b=> nm>=b.s && nm<b.e);
@@ -2026,11 +2032,13 @@ function renderWeek(){
   } else {
     // 检出同时段的冲突课（不同门课时间重叠）
     const clashIdx = {};
+    const weeks = list.map(c=>parseWeeks(c.weeks));
     for(let i=0;i<list.length;i++){
       for(let j=i+1;j<list.length;j++){
         const A = list[i], B = list[j];
-        if(t2m(A.start) < t2m(B.end) && t2m(B.start) < t2m(A.end)){
-          if(A.name !== B.name){ clashIdx[i] = true; clashIdx[j] = true; }
+        if(t2m(B.start) >= t2m(A.end)) break;
+        if(!weeks[i] || !weeks[j] || [...weeks[i]].some(w=>weeks[j].has(w))){
+          clashIdx[i] = true; clashIdx[j] = true;
         }
       }
     }
@@ -2043,12 +2051,15 @@ function renderWeek(){
           '<span class="wtag'+(on?'':' off')+'">'+esc(weeksLabel(c.weeks))+'</span>'+
           (bad?'<span class="wtag" style="background:#fdece7;color:#c85a3c">时间冲突</span>':'')+'</div>'+
         '<div class="n2">'+esc(c.start)+'–'+esc(c.end)+(c.place?' · '+esc(c.place):'')+' · '+durText(e-s)+'</div></div>'+
-        '<button class="del" data-del="'+c.id+'">✕</button></div>';
+        '<button class="del" aria-label="删除'+esc(c.name)+'" data-del="'+esc(c.id)+'">✕</button></div>';
     }).join('');
     el.querySelectorAll('[data-del]').forEach(b=>{
       b.onclick = ()=>{
-        state.week[curDow] = state.week[curDow].filter(x=>x.id!==b.dataset.del);
-        state.days = {}; state.cleared = {}; save(); renderWeek(); renderToday();
+        const c = state.week[curDow].find(x=>x.id===b.dataset.del);
+        if(!c) return;
+        state.week[curDow] = state.week[curDow].filter(x=>x!==c);
+        invalidateCourseDays([{dow:curDow, c}]);
+        save(); renderWeek(); renderToday();
         toast('已删除');
       };
     });
@@ -2252,7 +2263,9 @@ function openAdd(){
       if(dup){
         syncMsg = '（课表里已有）';
       } else {
-        state.week[dow].push({ id:uid(), name:nmTxt, place:'', start:m2t(s), end:m2t(e) });
+        const c = { id:uid(), name:nmTxt, place:'', start:m2t(s), end:m2t(e) };
+        state.week[dow].push(c);
+        invalidateCourseDays([{dow, c}], curDate);
         state.week[dow].sort((a,b)=> t2m(a.start)-t2m(b.start));
         syncMsg = '，已同步到'+WEEK[dow-1]+'课表';
       }
@@ -2365,7 +2378,8 @@ function checkAlarms(){
 function pad2(n){ return String(n).padStart(2,'0'); }
 function icsStamp(dateStr, min){
   const d = parseYmd(dateStr);
-  return d.getFullYear()+pad2(d.getMonth()+1)+pad2(d.getDate())+'T'+pad2(Math.floor(min/60)%24)+pad2(min%60)+'00';
+  d.setDate(d.getDate()+Math.floor(min/1440));
+  return ymd(d).replace(/-/g,'')+'T'+pad2(Math.floor(min/60)%24)+pad2(min%60)+'00';
 }
 /* 稳定 UID：同一日期、同一起点、同一类型 => 同一个 UID
    这样重新生成后导入日历是「更新」而不是「新增」，不会重复提醒 */
@@ -2381,80 +2395,45 @@ function stableUID(dateStr, block){
   return 'dp' + dateStr.replace(/-/g,'') + '-' + hex + '@dayplan';
 }
 
+function icsText(text){
+  return String(text).replace(/\\/g,'\\\\').replace(/\r\n?|\n/g,'\\n').replace(/[,;]/g,'\\$&');
+}
+
 function fold(line){
-  // ICS 75 octet folding（中文按 UTF-8 字节算）
-  let out='', cur='';
+  // 每行最多 75 个 UTF-8 字节，续行的前导空格也占一个字节。
+  let out = '', bytes = 0;
   for(const ch of line){
-    if(new Blob([cur+ch]).size > 73){ out += cur+'\r\n '; cur = ch; }
-    else cur += ch;
+    const cp = ch.codePointAt(0);
+    const size = cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4;
+    if(bytes + size > 75){ out += '\r\n '; bytes = 1; }
+    out += ch;
+    bytes += size;
   }
-  return out + cur;
-}
-function buildICS(dateStr){
-  const blocks = planOf(dateStr);
-  const L = [];
-  L.push('BEGIN:VCALENDAR');
-  L.push('VERSION:2.0');
-  L.push('PRODID:-//dayplan//ZH-CN');
-  L.push('CALSCALE:GREGORIAN');
-  L.push('METHOD:PUBLISH');
-  L.push('X-WR-CALNAME:今日安排');
-
-  blocks.forEach(b=>{
-    const T = TYPES[b.type] || TYPES.other;
-    L.push('BEGIN:VEVENT');
-    L.push('UID:'+stableUID(dateStr, b));
-    L.push('DTSTAMP:'+icsStamp(dateStr, b.s));
-    L.push('DTSTART:'+icsStamp(dateStr, b.s));
-    L.push('DTEND:'+icsStamp(dateStr, b.e));
-    L.push(fold('SUMMARY:'+b.name));
-    if(b.place) L.push(fold('LOCATION:'+b.place));
-    L.push(fold('DESCRIPTION:'+T.label+' · '+durText(b.e-b.s)));
-    L.push('BEGIN:VALARM');
-    L.push('TRIGGER:'+(b.type==='class' && (+state.settings.lead||0)>0
-        ? '-PT'+(+state.settings.lead)+'M' : 'PT0S'));
-    L.push('ACTION:DISPLAY');
-    L.push(fold('DESCRIPTION:'+b.name));
-    L.push('END:VALARM');
-    L.push('END:VEVENT');
-  });
-  L.push('END:VCALENDAR');
-  return L.join('\r\n')+'\r\n';
+  return out;
 }
 
-/* 导出未来 7 天（含今天）：一次导进日历，整周都有提醒 */
-function buildICSWeek(startStr){
-  const L = [];
-  L.push('BEGIN:VCALENDAR');
-  L.push('VERSION:2.0');
-  L.push('PRODID:-//dayplan//ZH-CN');
-  L.push('CALSCALE:GREGORIAN');
-  L.push('METHOD:PUBLISH');
-  L.push('X-WR-CALNAME:本周安排');
-  for(let i=0;i<7;i++){
-    const d = parseYmd(startStr); d.setDate(d.getDate()+i);
-    const ds = ymd(d);
-    planOf(ds).forEach(b=>{
-      const T = TYPES[b.type] || TYPES.other;
-      L.push('BEGIN:VEVENT');
-      L.push('UID:'+stableUID(ds, b));
-      L.push('DTSTAMP:'+icsStamp(ds, b.s));
-      L.push('DTSTART:'+icsStamp(ds, b.s));
-      L.push('DTEND:'+icsStamp(ds, b.e));
-      L.push(fold('SUMMARY:'+b.name));
-      if(b.place) L.push(fold('LOCATION:'+b.place));
-      L.push(fold('DESCRIPTION:'+T.label+' · '+durText(b.e-b.s)));
-      L.push('BEGIN:VALARM');
-      L.push('TRIGGER:'+(b.type==='class' && (+state.settings.lead||0)>0
-          ? '-PT'+(+state.settings.lead)+'M' : 'PT0S'));
-      L.push('ACTION:DISPLAY');
-      L.push(fold('DESCRIPTION:'+b.name));
-      L.push('END:VALARM');
-      L.push('END:VEVENT');
-    });
+function buildICS(startStr, days = 1){
+  const stamp = new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z$/, 'Z');
+  const lead = +state.settings.lead || 0;
+  const events = [];
+  const date = parseYmd(startStr);
+  for(let i=0; i<days; i++, date.setDate(date.getDate()+1)){
+    const ds = ymd(date);
+    for(const b of planOf(ds, false)){
+      const type = TYPES[b.type] || TYPES.other;
+      const name = icsText(b.name);
+      events.push('BEGIN:VEVENT', 'UID:'+stableUID(ds, b), 'DTSTAMP:'+stamp,
+        'DTSTART:'+icsStamp(ds, b.s), 'DTEND:'+icsStamp(ds, b.e), 'SUMMARY:'+name);
+      if(b.place) events.push('LOCATION:'+icsText(b.place));
+      events.push('DESCRIPTION:'+type.label+' · '+durText(b.e-b.s), 'BEGIN:VALARM',
+        'TRIGGER:'+(b.type==='class' && lead>0 ? '-PT'+lead+'M' : 'PT0S'),
+        'ACTION:DISPLAY', 'DESCRIPTION:'+name, 'END:VALARM', 'END:VEVENT');
+    }
   }
-  L.push('END:VCALENDAR');
-  return L.join('\r\n')+'\r\n';
+  if(!events.length) return '';
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//dayplan//ZH-CN', 'CALSCALE:GREGORIAN',
+          'METHOD:PUBLISH', 'X-WR-CALNAME:'+(days===1 ? '今日安排' : '本周安排'),
+          ...events, 'END:VCALENDAR'].map(fold).join('\r\n')+'\r\n';
 }
 
 function downloadICS(text, name){
@@ -2467,11 +2446,10 @@ function downloadICS(text, name){
   setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 1500);
 }
 
-function exportICS(){
-  const dateStr = curDate;
-  const blocks = planOf(dateStr);
-  if(!blocks.length){ toast('这一天没有安排'); return; }
-  downloadICS(buildICS(dateStr), '安排-'+dateStr+'.ics');
+function exportICS(days = 1){
+  const text = buildICS(curDate, days);
+  if(!text){ toast(days===1 ? '这一天没有安排' : '这 7 天没有安排'); return; }
+  downloadICS(text, (days===1 ? '安排-' : '七天安排-')+curDate+'.ics');
   toast('已生成，用日历 App 打开它');
 }
 
@@ -2488,8 +2466,9 @@ function parseBulk(text){
     let rest = m[2];
     let s = null, e = null, weeks = '';
     // 行尾的周次：「11-13」「11-13,15」「11-13周」
-    const wm = rest.match(/[\s,，、]*(\d{1,2}\s*[-~—－–]\s*\d{1,2}(?:\s*[,，、]\s*\d{1,2}(?:\s*[-~—－–]\s*\d{1,2})?)*)\s*周?\s*$/);
+    const wm = rest.match(/[\s,，、]+(\d{1,2}\s*[-~—－–到至]\s*\d{1,2}(?:\s*[,，、]\s*\d{1,2}(?:\s*[-~—－–到至]\s*\d{1,2})?)*|\d{1,2}(?=周))\s*周?\s*$/);
     if(wm){ weeks = wm[1].replace(/\s+/g,''); rest = rest.slice(0, wm.index); }
+    if(weeks && !parseWeeks(weeks)){ failed.push(line); return; }
     // 节次写法：「第2节」「第2-3节」
     const pm = rest.match(/第\s*(\d{1,2})\s*(?:[-~—－–到至]\s*(\d{1,2}))?\s*[节大]\s*/);
     if(pm){
@@ -2503,10 +2482,12 @@ function parseBulk(text){
     if(!s){
       const tm = rest.match(/(\d{1,2})\s*[:：]\s*(\d{2})\s*[-~—－–到至]\s*(\d{1,2})\s*[:：]\s*(\d{2})/);
       if(!tm){ failed.push(line); return; }
+      if(+tm[1]>23 || +tm[2]>59 || +tm[3]>23 || +tm[4]>59){ failed.push(line); return; }
       s = pad(+tm[1])+':'+tm[2];
       e = pad(+tm[3])+':'+tm[4];
       rest = rest.slice(0, tm.index) + ' ' + rest.slice(tm.index + tm[0].length);
     }
+    if(t2m(e)<=t2m(s)){ failed.push(line); return; }
     let name = rest.replace(/\s+/g,' ').trim();
     let place = '';
     const at = name.split(/\s*[@＠]\s*/);
@@ -2515,6 +2496,7 @@ function parseBulk(text){
     if(!name) name = '上课';
     added.push({dow, c:{ id:uid(), name, place, start:s, end:e, weeks }});
   });
+  if(!added.length) return {ok:0, fail:failed};
   added.forEach(x=>{
     if(!state.week[x.dow]) state.week[x.dow]=[];
     state.week[x.dow].push(x.c);
@@ -2522,9 +2504,7 @@ function parseBulk(text){
   ['1','2','3','4','5','6','7'].forEach(d=>{
     if(state.week[d]) state.week[d].sort((a,b)=> t2m(a.start)-t2m(b.start));
   });
-  // 清掉这些天已生成的今日安排，让它们按新课表重排
-  state.days = {};
-  state.cleared = {};
+  invalidateCourseDays(added);
   state.pause = false;
   state.seeded = false;
   save();
@@ -2560,7 +2540,7 @@ const MY_TABLE = [
 const CN_NUM = {'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10};
 function importMyTable(){
   const P = periods();
-  let n = 0;
+  const added = [];
   MY_TABLE.forEach(([d, pn, name, place, weeks])=>{
     const m = String(pn).match(/第\s*([一二三四五六七八九十\d]+)\s*节/);
     if(!m) return;
@@ -2570,14 +2550,16 @@ function importMyTable(){
     if(!state.week[d]) state.week[d] = [];
     const dup = state.week[d].some(c=> c.name===name && t2m(c.start)===t2m(p.s) && t2m(c.end)===t2m(p.e));
     if(dup) return;
-    state.week[d].push({ id:uid(), name, place, start:p.s, end:p.e, weeks });
-    n++;
+    const c = { id:uid(), name, place, start:p.s, end:p.e, weeks };
+    state.week[d].push(c);
+    added.push({dow:d, c});
   });
+  if(!added.length) return 0;
   for(let d=1; d<=7; d++) (state.week[d]||[]).sort((a,b)=> t2m(a.start)-t2m(b.start));
-  state.settings.termStart = DEFAULT_TERM_START;
-  state.days = {}; state.cleared = {}; state.pause = false; state.seeded = false;
+  invalidateCourseDays(added);
+  state.pause = false; state.seeded = false;
   save(); renderAll();
-  return n;
+  return added.length;
 }
 
 /* ---------------- page switch ---------------- */
@@ -2654,7 +2636,8 @@ function renderPeriodEditor(){
       evStart: $('pcEv').value || '19:00',
       evCount: Math.max(0, +$('pcEvN').value || 0)
     };
-    state.days = {}; state.cleared = {}; save();
+    pSel = {a:-1, b:-1};
+    save();
     renderPeriodEditor(); renderWeek(); renderToday();
   };
   ['pcLen','pcGap','pcAm','pcAmN','pcPm','pcPmN','pcEv','pcEvN'].forEach(id=>{
@@ -2662,7 +2645,8 @@ function renderPeriodEditor(){
   });
   $('pcReset').onclick = ()=>{
     delete state.settings.pcfg;
-    state.days = {}; state.cleared = {}; save();
+    pSel = {a:-1, b:-1};
+    save();
     renderPeriodEditor(); renderWeek(); renderToday();
     toast('已恢复默认节次');
   };
@@ -2717,6 +2701,7 @@ function bindSettings(){
   Object.keys(num).forEach(id=>{
     $(id).onchange = ()=>{
       state.settings[num[id]] = +$(id).value;
+      if(id==='sLead'){ save(); toast('已更新提醒时间'); return; }
       state.days = {}; state.seeded = false; save(); renderToday();
       toast('已更新，安排已重排');
     };
@@ -2853,10 +2838,7 @@ function bindStatic(){
   $('btnClearDay').onclick = ()=>{ clearDay(curDate); };
   $('btnClearAllDays').onclick = ()=>{ clearAllDays(); };
   $('btnIcs').onclick = ()=> exportICS();
-  $('btnIcsWeek').onclick = ()=>{
-    downloadICS(buildICSWeek(curDate), '本周安排.ics');
-    toast('已导出 7 天，导进日历后整周都有提醒');
-  };
+  $('btnIcsWeek').onclick = ()=> exportICS(7);
 
   $('mask').onclick = closeSheet;
   $('sheet').addEventListener('click', e=> e.stopPropagation());
@@ -2888,8 +2870,10 @@ function bindStatic(){
     const ds = todayStr();
     const arr = state.done[ds] || (state.done[ds]=[]);
     const i = arr.indexOf(id);
-    if(i>=0){ arr.splice(i,1); toast('已取消完成'); }
-    else { arr.push(id); toast('✓ 完成'); }
+    const block = (state.days[ds]||[]).find(b=>b.id===id);
+    if(!block || nowMin()<block.s || nowMin()>=block.e) return;
+    if(i>=0){ arr.splice(i,1); unrecordDone(ds, id); toast('已取消完成'); }
+    else { arr.push(id); recordDone(ds, block); toast('✓ 完成'); }
     save(); renderToday();
   });
 
@@ -2902,7 +2886,7 @@ function bindStatic(){
     if(manual){
       $('cPeriodHint').textContent = '';        // 手动模式下不显示节次提示
       $('cStart').value = P[0] ? P[0].s : '08:00';
-      $('cEnd').value = P[1] ? P[1].e : '09:35';
+      $('cEnd').value = P[0] ? P[0].e : '09:35';
     } else {
       pSel.a = pSel.b = -1;                     // 切回节次模式时清空旧选择
       renderPeriods();
@@ -2923,11 +2907,14 @@ function bindStatic(){
     }
     if(t2m(e) <= t2m(s)){ toast('结束时间要晚于开始'); return; }
     const wkStr = ($('cWeeks').value||'').trim();
+    if(wkStr && !parseWeeks(wkStr)){ toast('请填写有效周次，如 1-8,10'); return; }
     if(!state.week[curDow]) state.week[curDow]=[];
-    state.week[curDow].push({ id:uid(), name:nm, place:($('cPlace').value||'').trim(),
-                              start:s, end:e, weeks:wkStr });
+    const c = { id:uid(), name:nm, place:($('cPlace').value||'').trim(),
+                start:s, end:e, weeks:wkStr };
+    state.week[curDow].push(c);
     state.week[curDow].sort((a,b)=> t2m(a.start)-t2m(b.start));
-    state.days = {}; state.cleared = {}; state.pause = false; state.seeded = false;
+    invalidateCourseDays([{dow:curDow, c}]);
+    state.pause = false; state.seeded = false;
     save();
     $('cName').value=''; $('cPlace').value=''; $('cWeeks').value='';
     pSel = { a:-1, b:-1 };
@@ -2944,7 +2931,7 @@ function bindStatic(){
     const txt = $('bulk').value;
     if(!txt.trim()){ toast('先粘贴几行课表'); return; }
     const r = parseBulk(txt);
-    $('bulk').value = '';
+    $('bulk').value = r.fail.join('\n');
     if(r.ok){
       toast('导入 '+r.ok+' 节' + (r.fail.length? '，'+r.fail.length+' 行没看懂':''));
     } else {
@@ -3008,6 +2995,7 @@ function checkDayRollover(){
 
 setInterval(()=>{
   checkDayRollover();
+  if(!$('pgToday').classList.contains('on')) return;
   if(curDate === todayStr()) renderToday();
   else updateNowBar([], false);
 }, 20000);
