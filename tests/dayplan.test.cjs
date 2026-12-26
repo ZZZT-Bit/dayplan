@@ -37,7 +37,7 @@ afterEach(async () => {
   assert.deepEqual(errors, []);
 });
 async function open(seedCaches = false) {
-  page = await browser.newPage({viewport: {width: 390, height: 844}});
+  page = await browser.newPage({viewport: {width: 390, height: 844}, isMobile:true, hasTouch:true, locale:'zh-CN'});
   errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.setDefaultTimeout(5000);
@@ -167,13 +167,16 @@ test('实时条完成与撤销同步到回顾，空档不会误勾上一段', as
     __dp.goto('2026-09-07');
   });
   const history = () => page.evaluate(() => __dp.state.history['2026-09-07'] || []);
-  await page.click('#nowbar');
+  await page.tap('#nbJump');
+  assert.deepEqual(await history(), []);
+  await page.tap('#nbDone');
   assert.equal((await history())[0].min, 30);
-  await page.click('#nowbar');
+  await page.tap('#nbDone');
   assert.deepEqual(await history(), []);
   await page.clock.fastForward('25:00');
   assert.equal(await page.getAttribute('#nowbar','data-curid'), '');
-  await page.click('#nowbar');
+  assert.equal(await page.isVisible('#nbDone'), false);
+  await page.tap('#nbJump');
   assert.deepEqual(await history(), []);
 });
 
@@ -194,4 +197,113 @@ test('整周日历按选中日期导出，中文、标点和提醒可解析', as
   assert.match(unfolded, /TRIGGER:-PT10M/);
   assert.doesNotMatch(unfolded, /DTSTART:20260908/);
   assert.deepEqual(await page.evaluate(() => Object.keys(__dp.state.days)), ['2026-09-07']);
+});
+
+test('不同手机宽度下日期、星期和底栏均可见，页面不横向溢出', async () => {
+  await open();
+  await page.evaluate(()=>__dp.myTable());
+  for(const width of [320,360,390,430]){
+    await page.setViewportSize({width,height:700});
+    for(const tab of ['pgToday','pgTodo','pgWeek','pgSet']){
+      await page.tap('[data-pg="'+tab+'"]');
+      const geometry = await page.evaluate(()=>{
+        const buttons = [...document.querySelectorAll('.page.on :is(#dates, #chips) button, nav button')];
+        return {
+          width:document.documentElement.scrollWidth,
+          count:buttons.length,
+          inside:buttons.every(b=>{
+            const r=b.getBoundingClientRect();
+            return r.left>=0 && r.right<=innerWidth && r.height>=44 && r.bottom<=innerHeight;
+          })
+        };
+      });
+      assert.equal(geometry.width,width,tab);
+      assert.equal(geometry.count,tab==='pgToday'||tab==='pgWeek'?11:4);
+      assert.ok(geometry.inside,tab);
+    }
+  }
+});
+
+test('点击日期可跨周查看和回到今天，未来日期不显示未完成小结', async () => {
+  await open();
+  await page.tap('#dates button:last-child');
+  assert.equal(await page.innerText('#hdDay'),'9月13日');
+  await page.tap('#nextDay');
+  assert.equal(await page.innerText('#hdDay'),'9月14日');
+  await page.tap('#btnRegen');
+  assert.equal(await page.innerText('#summaryBox'),'');
+  await page.tap('#btnToday');
+  assert.equal(await page.innerText('#hdDay'),'今天');
+  assert.equal(await page.locator('#dates [aria-current="date"]').getAttribute('aria-pressed'),'true');
+});
+
+test('小屏创建手动安排、编辑、撤销误删以及面板返回', async () => {
+  await open();
+  await page.setViewportSize({width:320,height:568});
+  await page.tap('#quickAdd');
+  assert.ok(await page.evaluate(()=>document.querySelector('nav').inert));
+  await page.tap('#sheetClose');
+  await page.waitForFunction(()=>!history.state?.sheet);
+  assert.equal(await page.isVisible('#sheet'),false);
+  await page.tap('#quickAdd');
+  await page.fill('#edName','图书馆复习');
+  await page.tap('#edType [data-t="light"]');
+  assert.equal(await page.inputValue('#edName'),'图书馆复习');
+  await page.tap('#edSave');
+  await page.waitForFunction(()=>!history.state?.sheet);
+  const item=page.locator('#tl .card').first();
+  assert.match(await item.innerText(),/图书馆复习/);
+  await item.tap();
+  await page.goBack();
+  await page.waitForSelector('#sheet',{state:'hidden'});
+  await item.tap();
+  await page.tap('#edDel');
+  assert.equal(await item.count(),0);
+  await page.tap('#toast .undo');
+  assert.match(await item.innerText(),/图书馆复习/);
+  await page.reload();
+  assert.equal(await item.count(),1);
+});
+
+test('中文输入法选词时不提交待办，主页可以进入完整清单', async () => {
+  await open();
+  await page.fill('#tdInputHome','复习');
+  await page.dispatchEvent('#tdInputHome','keydown',{key:'Enter',isComposing:true});
+  assert.equal(await page.locator('#tdHome .td').count(),0);
+  await page.press('#tdInputHome','Enter');
+  await page.evaluate(()=>{ __dp.addTodo('领书'); __dp.addTodo('借书'); });
+  await page.tap('#allTodos');
+  assert.equal(await page.locator('#tdList .td').count(),3);
+});
+
+test('误删课程后切换星期仍能恢复原来课程和当日安排', async () => {
+  await open();
+  const saved=await page.evaluate(()=>{
+    __dp.week({1:[{id:'a',name:'实验课',start:'08:00',end:'09:00'}]});
+    return __dp.state.days;
+  });
+  await page.tap('[data-pg="pgWeek"]');
+  await page.tap('#wkList [data-del]');
+  await page.tap('#chips button:last-child');
+  await page.tap('#toast .undo');
+  assert.deepEqual(await page.evaluate(()=>__dp.state.days),saved);
+  assert.equal(await page.evaluate(()=>__dp.state.week[1][0].name),'实验课');
+});
+
+test('切换精力可恢复原计划，空闲时长扣除重叠安排', async () => {
+  await open();
+  const original = await page.evaluate(()=>{
+    __dp.state.days['2026-09-07'] = [
+      {id:'a',type:'other',name:'活动',s:510,e:600},
+      {id:'b',type:'practice',name:'习题',s:570,e:630}
+    ];
+    __dp.goto('2026-09-07');
+    return __dp.state.days;
+  });
+  assert.equal(await page.textContent('.stat:last-child .v'),'14.5小时');
+  await page.tap('[data-en="1"]');
+  assert.equal(await page.getAttribute('[data-en="1"]','aria-pressed'),'true');
+  await page.tap('#toast .undo');
+  assert.equal(await page.getAttribute('[data-en="2"]','aria-pressed'),'true');
+  assert.deepEqual(await page.evaluate(()=>__dp.state.days),original);
 });
