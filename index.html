@@ -149,6 +149,14 @@ button svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9
 
 .gap{display:flex;gap:9px;margin:5px 0}
 .gap .tg{width:46px;flex:none}
+.gap button{display:flex;align-items:center;justify-content:space-between;gap:4px;flex:1;
+  min-height:44px;background:none;font:inherit;font-size:13px;color:var(--tx2);
+  border:none;border-left:1px dashed var(--line);padding:0 10px;cursor:pointer}
+.gap button strong{color:var(--acc)}
+.gap button:active{background:#e8efff}
+#timeNote{color:#98401d;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+#timeNote:not(:empty){margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#adRepeat{margin-top:10px}
 .gap .bd{flex:1;display:flex;align-items:center;color:var(--tx3);font-size:11px;
   border-left:1px dashed #e2e0db;padding-left:13px;min-height:18px;letter-spacing:.1px}
 
@@ -355,7 +363,10 @@ textarea{resize:vertical;min-height:88px;line-height:1.55;font-size:13px}
 #sheetClose{position:sticky;float:right;top:7px;margin:7px 0 0;width:44px;height:44px;z-index:2;
   display:grid;place-items:center;color:var(--tx2);background:#f1f4fa;border:none;border-radius:50%;cursor:pointer}
 html.sheet-open,html.sheet-open body{overflow:hidden}
-.sheet input{scroll-margin:68px 0 18px}
+.sheet{scroll-padding:64px 0 calc(78px + env(safe-area-inset-bottom))}
+.sheet .actions{position:sticky;bottom:0;background:#fff;padding:10px 0 calc(10px + env(safe-area-inset-bottom));
+  margin:10px 0 0;border-top:1px solid var(--line)}
+.sheet:has(.actions){padding-bottom:0}
 .seg{display:flex;flex-wrap:wrap;gap:6px;padding-bottom:2px}
 .seg button{flex:none;padding:8px 13px;border-radius:10px;border:1px solid var(--line);
   background:#fff;color:var(--tx2);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit}
@@ -539,6 +550,20 @@ body.keyboard .toast{bottom:calc(var(--keyboard,0px) + 14px)!important}
   .form{padding:12px}
   select{padding-left:7px}
 }
+#newCourse[hidden],#cManualRow[hidden]{display:none}
+#wkList .li{padding:8px 8px 8px 12px;gap:8px}
+.course-edit{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 0;
+  text-align:left;color:inherit;font:inherit;border:0;background:none;cursor:pointer;min-height:48px}
+.course-edit:active{color:var(--acc)}
+.course-edit .n1,.course-edit .n2,.sheet label.lbl{display:block}
+.course-edit svg{width:18px;height:18px;color:var(--acc);flex:none}
+#courseDays{padding:0}
+#courseDays .chip{height:44px;font-size:14px}
+#courseDays [aria-pressed=true]{background:var(--acc);color:white;border-color:var(--acc)}
+.course-time{display:flex;align-items:center;justify-content:space-between;margin:4px 0;
+  color:var(--tx2);font-size:13px;font-weight:600}
+#cPeriods .pick{display:flex;flex-direction:column;align-items:center;justify-content:center;height:49px}
+#cPeriods small{font-size:11px;font-weight:500;font-variant-numeric:tabular-nums}
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{transition:none!important;animation:none!important}
 }
@@ -557,6 +582,7 @@ body.keyboard .toast{bottom:calc(var(--keyboard,0px) + 14px)!important}
       <button id="btnToday" aria-label="回到今天">今天</button>
       <button id="nextDay" aria-label="后一天"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
     </div>
+    <button class="btn sm" id="newCourse" hidden>＋ 添加课程</button>
     <button class="iconbtn" id="quickAdd" aria-label="新增一段安排"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
   </div>
 </header>
@@ -656,23 +682,26 @@ body.keyboard .toast{bottom:calc(var(--keyboard,0px) + 14px)!important}
     </div>
     <div class="chips" id="chips"></div>
     <div class="list" id="wkList"></div>
-    <div class="form">
-      <div class="lbl" style="margin-top:0">添加一节课</div>
-      <input type="text" id="cName" aria-label="课程名" placeholder="课程名，如 高等数学">
-      <div class="lbl">节次 <span class="phint" id="cPeriodHint">点两下选起止</span></div>
+    <template id="courseForm">
+      <h3>添加课程</h3>
+      <input type="text" id="cName" aria-label="课程名" placeholder="课程名，如 高等数学" enterkeyhint="done">
+      <div class="lbl">星期</div>
+      <div class="chips" id="courseDays" role="group" aria-label="上课星期"></div>
+      <div class="course-time"><span id="cPeriodHint" aria-live="polite"></span>
+        <button class="linkbtn" id="cManual"></button>
+      </div>
       <div class="picks grid5" id="cPeriods"></div>
-      <button class="linkbtn" id="cManual">手动输入时间</button>
-      <div class="frow" id="cManualRow" style="display:none">
-        <input type="time" id="cStart" value="08:00" aria-label="上课时间">
-        <span style="color:var(--tx3)">—</span>
-        <input type="time" id="cEnd" value="09:40" aria-label="下课时间">
+      <div class="frow" id="cManualRow">
+        <input type="time" id="cStart" aria-label="上课时间">
+        <span aria-hidden="true">—</span>
+        <input type="time" id="cEnd" aria-label="下课时间">
       </div>
-      <input type="text" id="cWeeks" aria-label="上课周次" placeholder="周次如 1-8，留空为每周">
-      <div class="frow" style="margin-top:10px">
-        <input type="text" id="cPlace" aria-label="上课地点" placeholder="地点（可选）">
-        <button class="btn sm" id="btnAddClass">添加</button>
-      </div>
-    </div>
+      <label class="lbl" for="cWeeks">周次</label>
+      <input type="text" id="cWeeks" aria-label="上课周次" placeholder="如 1-8,10，留空为每周">
+      <label class="lbl" for="cPlace">地点</label>
+      <input type="text" id="cPlace" aria-label="上课地点" placeholder="教室或上课地点（可选）" enterkeyhint="done">
+      <div class="frow actions"><button class="btn block" id="btnAddClass">添加课程</button></div>
+    </template>
 
     <div class="form">
       <div class="lbl" style="margin-top:0">这学期的课</div>
@@ -1162,7 +1191,6 @@ function syncStored(){
   $('toast').classList.remove('on');
   $('toast').replaceChildren();
   if(periodsChanged){
-    pSel = {a:-1,b:-1};
     if($('periodsBox').style.display!=='none') renderPeriodEditor();
   }
   renderAll();
@@ -1249,11 +1277,11 @@ function openTodoTime(id){
     '<div class="hint" style="margin:0 0 12px">'+esc(t.text)+'</div>'+
     '<div class="frow"><input type="date" id="ttDate" aria-label="提醒日期" min="'+todayStr()+'">'+
     '<input type="time" id="ttTime" aria-label="提醒时间" value="'+(cur||'20:00')+'"></div>'+
-    '<div class="frow" style="margin-top:16px">'+
+    '<div class="hint">仅在所选日期提醒一次。请保持页面打开，日历导出不包含待办。</div>'+
+    '<div class="frow actions">'+
       '<button class="btn ghost sm" id="ttClear" style="flex:1">取消提醒</button>'+
       '<button class="btn sm" id="ttSave" style="flex:2">设好</button>'+
-    '</div>'+
-    '<div class="hint">仅在所选日期提醒一次。请保持页面打开，日历导出不包含待办。</div>';
+    '</div>';
   $('ttDate').value = t.remindOn>=todayStr() ? t.remindOn : todayStr();
   $('ttSave').onclick = ()=>{
     syncStored();
@@ -2179,14 +2207,26 @@ function renderToday(){
     if(!latest || b.e>latest.e) latest=b;
   }
 
-  blocks.forEach((b, i)=>{
-    const prev = blocks[i-1];
-    if(prev && b.s - prev.e >= 20){
+  // 以所有已排时段最晚的结束时间为准，避免嵌套日程制造假空档。
+  let busyUntil;
+  blocks.forEach(b=>{
+    if(busyUntil!=null && b.s-busyUntil>=20){
       const g = document.createElement('div');
       g.className = 'gap';
-      g.innerHTML = '<div class="tg"></div><div class="bd">空 · '+durText(b.s-prev.e)+'</div>';
-      tl.insertBefore(g, null);
+      const start = isToday ? Math.max(busyUntil,Math.ceil(nm)) : busyUntil;
+      const available = dateStr>=todayStr() && b.s-start>=5;
+      g.innerHTML = '<div class="tg"></div>';
+      if(available){
+        const add = document.createElement('button');
+        add.innerHTML = m2t(start)+'–'+m2t(b.s)+' 空闲<strong>＋ 安排</strong>';
+        add.onclick = ()=>{ initAudio(); openAdd({start,end:b.s}); };
+        g.appendChild(add);
+      } else {
+        g.innerHTML += '<div class="bd">空 · '+durText(b.s-busyUntil)+'</div>';
+      }
+      tl.appendChild(g);
     }
+    busyUntil = Math.max(busyUntil || 0,b.e);
     // now line before this block
     if(isToday && !nowPlaced && nm < b.s){
       tl.insertBefore(makeNowLine(nm), null);
@@ -2332,16 +2372,20 @@ function renderWeek(){
       }
     }
     el.innerHTML = list.map((c,i)=>{
-      const s=t2m(c.start), e=t2m(c.end);
       const on = weekHit(c.weeks, wkNow);
       const bad = !!clashIdx[i];
       return '<div class="li'+(on?'':' off')+'"><div class="bar" style="background:'+(bad?'#c85a3c':'var(--c-class)')+(on?'':';opacity:.28')+'"></div>'+
-        '<div class="info"><div class="n1">'+esc(c.name)+
+        '<button class="info course-edit" data-edit="'+i+'" aria-label="编辑'+esc(c.name)+'，'+esc(c.start)+'至'+esc(c.end)+'">'+
+        '<span><span class="n1">'+esc(c.name)+
           '<span class="wtag'+(on?'':' off')+'">'+esc(weeksLabel(c.weeks))+'</span>'+
-          (bad?'<span class="wtag" style="background:#fdece7;color:#c85a3c">时间冲突</span>':'')+'</div>'+
-        '<div class="n2">'+esc(c.start)+'–'+esc(c.end)+(c.place?' · '+esc(c.place):'')+' · '+durText(e-s)+'</div></div>'+
+          (bad?'<span class="wtag" style="background:#fdece7;color:#c85a3c">时间冲突</span>':'')+'</span>'+
+        '<span class="n2">'+esc(c.start)+'–'+esc(c.end)+(c.place?' · '+esc(c.place):'')+'</span></span>'+
+        '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l4-1L21 6l-3-3L5 16z"/></svg></button>'+
         '<button class="del" aria-label="删除'+esc(c.name)+'" data-del="'+esc(c.id)+'">✕</button></div>';
     }).join('');
+    el.querySelectorAll('[data-edit]').forEach(b=>{
+      b.onclick = ()=>openCourse(list[+b.dataset.edit]);
+    });
     el.querySelectorAll('[data-del]').forEach(b=>{
       b.onclick = ()=>{
         const c = state.week[curDow].find(x=>x.id===b.dataset.del);
@@ -2361,61 +2405,134 @@ function renderWeek(){
     });
   }
 
-  $('cStart').value = $('cStart').value || '08:00';
-  renderPeriods();
 }
 
-/* 节次快选：第一次点定起点，第二次点定终点；点回起点之前则重选 */
-let pSel = { a:-1, b:-1 };
-
-function renderPeriods(){
-  const box = $('cPeriods');
-  if(!box) return;
-  const P = periods();
-  box.innerHTML = '';
-  P.forEach((p, i)=>{
-    const on = pSel.a >= 0 && i >= pSel.a && i <= pSel.b;
-    const btn = document.createElement('button');
-    btn.className = 'pick' + (on ? ' on' : '');
-    btn.setAttribute('aria-pressed',on);
-    btn.textContent = p.n;
-    btn.title = p.n + ' ' + p.s + '–' + p.e;
-    btn.onclick = ()=>{
-      // 规则，从简单到特殊：
-      //   ① 当前只选了这一节 → 再点它 = 取消
-      //   ② 点在已选范围内 → 把那节作为新的单节起点
-      //   ③ 没选过 → 从这节开始
-      //   ④ 往后点 → 扩展范围
-      //   ⑤ 往前点 → 以这节为新起点
-      const inRange = pSel.a >= 0 && i >= pSel.a && i <= pSel.b;
-      if(inRange && pSel.a === pSel.b){
-        pSel.a = pSel.b = -1;                 // ①
-      } else if(inRange){
-        pSel.a = pSel.b = i;                  // ② 收窄到这一节
-      } else if(pSel.a < 0){
-        pSel.a = pSel.b = i;                  // ③
-      } else if(i > pSel.a){
-        pSel.b = i;                           // ④
-      } else {
-        pSel.a = pSel.b = i;                  // ⑤
-      }
-      renderPeriods();
-    };
-    box.appendChild(btn);
-  });
-  const hint = $('cPeriodHint');
-  if(!hint) return;
-  if(pSel.a < 0){
-    hint.innerHTML = '点两下选起止';
-  } else {
-    hint.innerHTML = P[pSel.a].n + '–' + P[pSel.b].n + ' · ' + P[pSel.a].s + '–' + P[pSel.b].e +
-      ' <button class="chipclear" id="pcClear">取消</button>';
-    const cl = $('pcClear');
-    if(cl) cl.onclick = (e)=>{ e.stopPropagation(); pSel.a = pSel.b = -1; renderPeriods(); };
+// 表单独立持有节次和星期，刷新列表或同步其他页面时保留当前草稿。
+function openCourse(original){
+  const from = curDow;
+  let dow = from;
+  const sh = $('sheetIn');
+  sh.replaceChildren($('courseForm').content.cloneNode(true));
+  if(original){
+    sh.querySelector('h3').textContent = '编辑课程';
+    $('btnAddClass').textContent = '保存修改';
+    $('cName').value = original.name;
+    $('cPlace').value = original.place || '';
+    $('cWeeks').value = original.weeks || '';
   }
+  const days = $('courseDays');
+  WEEK_S.forEach((label,i)=>{
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.className = 'chip';
+    b.setAttribute('aria-label',WEEK[i]);
+    b.setAttribute('aria-pressed',i+1===dow);
+    b.onclick = ()=>{
+      dow = i+1;
+      for(const x of days.children) x.setAttribute('aria-pressed',x===b);
+    };
+    days.appendChild(b);
+  });
+
+  const P = periods();
+  const start = $('cStart'), end = $('cEnd');
+  start.value = original?.start || P[0]?.s || '08:00';
+  end.value = original?.end || P[0]?.e || '09:35';
+  let a = -1, b = -1;
+  function matchPeriods(){
+    a = P.findIndex(p=>p.s===start.value);
+    b = P.findIndex(p=>p.e===end.value);
+    if(b<a || a<0) a=b=-1;
+  }
+  if(original) matchPeriods();
+  let choosingEnd = false;
+  let manual = !P.length || (!!original && a<0);
+  function updateTime(){
+    $('cManualRow').hidden = !manual;
+    $('cPeriods').hidden = manual;
+    $('cManual').hidden = !P.length;
+    $('cManual').textContent = manual ? '按节次选择' : '手动输入时间';
+    $('cPeriodHint').textContent = manual ? '上课与下课时间' :
+      a<0 ? '依次点选起止节次' : P[a].s+' – '+P[b].e;
+    [...$('cPeriods').children].forEach((btn,i)=>{
+      const active = i>=a && i<=b;
+      btn.classList.toggle('on',active);
+      btn.setAttribute('aria-pressed',active);
+    });
+  }
+  P.forEach((p,i)=>{
+    const btn = document.createElement('button');
+    btn.className = 'pick';
+    btn.innerHTML = p.n+'<small>'+p.s+'–'+p.e+'</small>';
+    btn.onclick = ()=>{
+      if(!choosingEnd || i<=a){
+        a=i;
+        choosingEnd=true;
+      } else {
+        choosingEnd=false;
+      }
+      b=i;
+      start.value = P[a].s;
+      end.value = P[b].e;
+      updateTime();
+    };
+    $('cPeriods').appendChild(btn);
+  });
+  $('cManual').onclick = ()=>{
+    if(manual) matchPeriods();
+    choosingEnd=false;
+    manual = !manual;
+    updateTime();
+  };
+  updateTime();
+
+  $('btnAddClass').onclick = ()=>{
+    const name = $('cName').value.trim(), weeks = $('cWeeks').value.trim();
+    if(!name){ $('cName').focus(); toast('填一下课程名'); return; }
+    if(!manual && a<0){ toast('请选择节次或手动输入时间'); return; }
+    if(!start.value || !end.value){ toast('请填写上课和下课时间'); return; }
+    if(t2m(end.value)<=t2m(start.value)){ toast('结束时间要晚于开始'); return; }
+    if(weeks && !parseWeeks(weeks)){ $('cWeeks').focus(); toast('请填写有效周次，如 1-8,10'); return; }
+    syncStored();
+    const live = original && currentItem(original,state.week[from]);
+    if(original && !live) return;
+    const c = { ...original, id:original?.id || uid(), name, place:$('cPlace').value.trim(),
+      start:start.value, end:end.value, weeks };
+    const list = state.week[dow] ||= [];
+    if(list.some(x=>x!==live && courseKey(dow,x)===courseKey(dow,c))){
+      toast('这节课已在课表中'); return;
+    }
+    const changes = [{dow,c}];
+    if(live){
+      changes.push({dow:from,c:live});
+      state.week[from].splice(state.week[from].indexOf(live),1);
+      if(from!==dow || live.start!==c.start){
+        for(const ds of Object.keys(state.notified)){
+          if(ds>=todayStr() && dowOf(ds)===dow && weekHit(c.weeks,weekOfDate(ds))){
+            resetReminder(ds,'class-'+c.id+'@start','class-'+c.id+'@lead');
+          }
+        }
+      }
+    }
+    list.push(c);
+    list.sort((x,y)=>t2m(x.start)-t2m(y.start));
+    invalidateCourseDays(changes);
+    curDow = dow;
+    if(!original){ state.pause = false; state.seeded = false; }
+    save(); closeSheet(); renderWeek(); renderToday();
+    toast((original?'已修改':'已添加')+' · '+WEEK[dow-1]+' '+c.start+'–'+c.end);
+  };
+  openSheet();
 }
 
 /* ---------------- editing ---------------- */
+function timeNote(start,end,exclude){
+  const hit = (state.days[curDate]||[]).find(b=>b.id!==exclude && b.s<end && b.e>start);
+  $('timeNote').textContent = end<=start ? '结束时间要晚于开始时间' :
+    hit ? '时间重叠 · '+m2t(hit.s)+'–'+m2t(hit.e)+' '+hit.name : '';
+  if(document.activeElement?.matches('#edStart,#edEnd')) requestAnimationFrame(revealSheetField);
+}
+
 function openEdit(id){
   const b = planOf(curDate).find(x=>x.id===id);
   if(!b) return;
@@ -2434,12 +2551,18 @@ function openEdit(id){
     (b.type==='class'
       ? '<div class="lbl">地点</div><input type="text" id="edPlace" value="'+esc(b.place||'')+'">'
       : '')+
-    '<div class="frow" style="margin-top:18px">'+
+    '<div class="hint">修改只对这一天生效，智能安排会保留手动修改。</div>'+
+    '<div class="actions"><div id="timeNote" role="status"></div><div class="frow">'+
       '<button class="btn danger sm" id="edDel" style="flex:1">删除</button>'+
       '<button class="btn sm" id="edSave" style="flex:2">保存</button>'+
-    '</div>'+
-    '<div class="hint">修改只对这一天生效，智能安排会保留手动修改。</div>';
+    '</div></div>';
 
+  const checkTime = ()=>{
+    if(!$('edStart').value || !$('edEnd').value){ $('timeNote').textContent=''; return; }
+    timeNote(t2m($('edStart').value),t2m($('edEnd').value),b.id);
+  };
+  $('edStart').oninput = $('edEnd').oninput = checkTime;
+  checkTime();
   let chosen = b.type;
   sh.querySelectorAll('#edType button').forEach(btn=>{
     btn.onclick = ()=>{
@@ -2491,57 +2614,66 @@ function defaultName(t){
        : t==='class'?'上课' : '自定义';
 }
 
-function openAdd(){
-  const nm = Math.min(1435, Math.round(nowMin()/5)*5);
+function openAdd(slot){
+  const nm = slot?.start ?? Math.min(1435, Math.round(nowMin()/5)*5);
+  const duration = Math.min(45,(slot?.end ?? 1439)-nm);
+  const presets = [15,25,30,45,60,90];
+  const date = parseYmd(curDate);
   const sh = $('sheetIn');
   sh.innerHTML =
-    '<h3>加一段</h3>'+
+    '<h3>加一段 · '+(date.getMonth()+1)+'月'+date.getDate()+'日</h3>'+
     '<div class="lbl" style="margin-top:0">类型</div>'+
     '<div class="seg" id="edType">'+
       TYPE_ORDER.map((t,i)=>'<button data-t="'+t+'" class="'+(i===0?'on':'')+'">'+TYPES[t].label+'</button>').join('')+
     '</div>'+
     '<div class="lbl">名称</div>'+
     '<input type="text" id="edName" aria-label="安排名称" value="新内容 · 啃难题">'+
+    '<select id="adRepeat" aria-label="课程重复方式" hidden>'+
+      '<option value="weekly">每'+WEEK[dowOf(curDate)-1]+'重复，加入课表</option>'+
+      '<option value="once">仅这一天</option></select>'+
     '<div class="lbl">多久 <span class="phint" id="adRange"></span></div>'+
     '<div class="picks grid4" id="adDur">'+
-      [15,25,30,45,60,90].map(m=>'<button class="pick" data-m="'+m+'">'+m+'分</button>').join('')+
+      presets.map(m=>'<button class="pick" data-m="'+m+'">'+m+'分</button>').join('')+
       '<button class="pick" data-m="0">自定义</button>'+
     '</div>'+
     '<div class="lbl">开始时间</div>'+
     '<div class="frow"><input type="time" id="edStart" aria-label="开始时间" value="'+m2t(nm)+'"></div>'+
-    '<div class="frow" id="adEndRow" style="display:none"><label for="edEnd" style="flex:none">结束</label><input type="time" id="edEnd" aria-label="结束时间" value="'+m2t(nm+60)+'"></div>'+
-    '<div class="frow" style="margin-top:18px">'+
-      '<button class="btn sm" id="edSave" style="flex:1">添加</button>'+
+    '<div class="frow" id="adEndRow" style="display:none"><label for="edEnd" style="flex:none">结束</label><input type="time" id="edEnd" aria-label="结束时间" value="'+m2t(nm+duration)+'"></div>'+
+    '<div class="actions"><div id="timeNote" role="status"></div>'+
+      '<button class="btn sm block" id="edSave">添加</button>'+
     '</div>';
   let chosen='deep';
-  let durMin=45;
+  let durMin=presets.includes(duration) ? duration : 0;
   sh.querySelectorAll('#edType button').forEach(btn=>{
     btn.onclick = ()=>{
       const input = $('edName');
       if(!input.value.trim() || input.value===defaultName(chosen)) input.value = defaultName(btn.dataset.t);
       chosen = btn.dataset.t;
+      $('adRepeat').hidden = chosen!=='class';
       sh.querySelectorAll('#edType button').forEach(x=>x.classList.toggle('on', x===btn));
     };
   });
   const sync = ()=>{
-    const s = t2m($('edStart').value) || 0;
-    if($('adEndRow').style.display !== 'none'){ $('adRange').textContent=''; return; }
-    $('adRange').textContent = m2t(s)+' – '+m2t(Math.min(s+durMin, 1439));
+    const s = t2m($('edStart').value);
+    const e = durMin ? Math.min(1439,s+durMin) : t2m($('edEnd').value);
+    $('adRange').textContent = $('timeNote').textContent = '';
+    if(!$('edStart').value || (!durMin && !$('edEnd').value)) return;
+    $('adRange').textContent = m2t(s)+' – '+m2t(e)+(durMin && s+durMin>1439 ? '（仅剩'+(e-s)+'分）' : '');
+    timeNote(s,e);
   };
-  sh.querySelectorAll('#adDur .pick').forEach(b=>{
-    b.onclick = ()=>{
-      durMin = +b.dataset.m;
-      sh.querySelectorAll('#adDur .pick').forEach(x=>x.classList.toggle('on', x===b));
-      const custom = durMin === 0;
-      $('adEndRow').style.display = custom ? 'flex' : 'none';
-      if(custom) $('edEnd').value = m2t((t2m($('edStart').value)||0) + 45);
-      sync();
-    };
-  });
-  const d45 = sh.querySelector('#adDur .pick[data-m="45"]');
-  if(d45) d45.classList.add('on');
-  $('edStart').oninput = sync;
-  sync();
+  function selectDuration(m){
+    if(!m && durMin) $('edEnd').value = m2t(Math.min(1439,t2m($('edStart').value)+durMin));
+    durMin = m;
+    sh.querySelectorAll('#adDur .pick').forEach(x=>{
+      x.classList.toggle('on',+x.dataset.m===m);
+      x.setAttribute('aria-pressed',+x.dataset.m===m);
+    });
+    $('adEndRow').style.display = m ? 'none' : 'flex';
+    sync();
+  }
+  sh.querySelectorAll('#adDur .pick').forEach(b=>b.onclick = ()=>selectDuration(+b.dataset.m));
+  $('edStart').oninput = $('edEnd').oninput = sync;
+  selectDuration(durMin);
   $('edSave').onclick = ()=>{
     if(!$('edStart').value){ toast('请填写开始时间'); return; }
     const s = t2m($('edStart').value);
@@ -2567,9 +2699,8 @@ function openAdd(){
     blocks.push(nb);
     blocks.sort((x,y)=>x.s-y.s);
     state.days[curDate] = blocks;          // planOf 在「已清空」时返回的是临时数组，必须落盘
-    // 「上课」块自动同步进周课表，以后每周同一天直接复现
     let syncMsg = '';
-    if(chosen === 'class'){
+    if(chosen === 'class' && $('adRepeat').value==='weekly'){
       const dow = dowOf(curDate);
       if(!state.week[dow]) state.week[dow] = [];
       const dup = activeCourses(dow,curDate).find(c=>c.name===nmTxt && t2m(c.start)===s && t2m(c.end)===e);
@@ -2621,6 +2752,17 @@ function closeSheet(){
   if(history.state?.sheet) history.back();
 }
 
+// 软键盘缩小可视区域后，仅滚动面板，避免输入框藏在固定标题或保存栏后面。
+function revealSheetField(){
+  const field = document.activeElement, sheet = $('sheet');
+  if(!sheet.contains(field) || !field.matches('input,select')) return;
+  const rect = field.getBoundingClientRect();
+  const top = $('sheetTitle').getBoundingClientRect().bottom+6;
+  const bottom = sheet.querySelector('.actions').getBoundingClientRect().top-6;
+  if(rect.bottom>bottom) sheet.scrollTop += rect.bottom-bottom;
+  else if(rect.top<top) sheet.scrollTop -= top-rect.top;
+}
+
 function syncViewport(){
   const view = window.visualViewport;
   if(!view) return;
@@ -2629,6 +2771,7 @@ function syncViewport(){
   document.documentElement.style.setProperty('--visible-height',view.height+'px');
   const typing = document.activeElement?.matches('input,textarea') && view.scale===1 && window.innerHeight-view.height>100;
   document.body.classList.toggle('keyboard',!!typing);
+  if($('sheet').contains(document.activeElement)) requestAnimationFrame(revealSheetField);
 }
 
 /* ---------------- 提醒 ---------------- */
@@ -2967,7 +3110,7 @@ function importMyTable(){
 
 /* ---------------- page switch ---------------- */
 const PAGE_TITLE = { pgToday:null, pgTodo:['待办','想到什么记下来，做完打勾'],
-                          pgWeek:['每周课表','录一次，按周次自动切换'],
+                          pgWeek:['每周课表','点课程修改时间、地点和周次'],
                           pgSet:['设置','作息、周次、排法'] };
 function goPage(id){
   document.querySelectorAll('.page').forEach(p=>p.classList.toggle('on', p.id===id));
@@ -2978,6 +3121,7 @@ function goPage(id){
   });
   window.scrollTo({top:0, behavior:'instant'});
   document.body.classList.toggle('subpage', id!=='pgToday');
+  $('newCourse').hidden = id!=='pgWeek';
   const t = PAGE_TITLE[id];
   if(t){ $('hdDay').textContent = t[0]; $('hdSub').textContent = t[1]; }
   if(id==='pgToday'){ renderToday(); }
@@ -3045,7 +3189,6 @@ function renderPeriodEditor(){
       evStart: $('pcEv').value || '19:00',
       evCount: Math.max(0, +$('pcEvN').value || 0)
     };
-    pSel = {a:-1, b:-1};
     save();
     renderPeriodEditor(); renderWeek(); renderToday();
   };
@@ -3054,7 +3197,6 @@ function renderPeriodEditor(){
   });
   $('pcReset').onclick = ()=>{
     delete state.settings.pcfg;
-    pSel = {a:-1, b:-1};
     save();
     renderPeriodEditor(); renderWeek(); renderToday();
     toast('已恢复默认节次');
@@ -3171,7 +3313,6 @@ function bindSettings(){
       readFailed = false;
       unreadableData = null;
       $('btnExport').textContent = '导出备份（JSON）';
-      pSel = {a:-1, b:-1};
       if($('periodsBox').style.display!=='none') renderPeriodEditor();
       storageWarning('');
       renderAll(); toast('已导入');
@@ -3306,55 +3447,7 @@ function bindStatic(){
     save(); renderToday();
   });
 
-  $('cManual').onclick = ()=>{
-    const row = $('cManualRow');
-    const manual = row.style.display === 'none';
-    row.style.display = manual ? 'flex' : 'none';
-    $('cManual').textContent = manual ? '用节次选' : '手动输入时间';
-    const P = periods();
-    $('cPeriods').hidden = manual;
-    if(manual){
-      $('cPeriodHint').textContent = '';        // 手动模式下不显示节次提示
-      $('cStart').value = P[0] ? P[0].s : '08:00';
-      $('cEnd').value = P[0] ? P[0].e : '09:35';
-    } else {
-      pSel.a = pSel.b = -1;                     // 切回节次模式时清空旧选择
-      renderPeriods();
-    }
-  };
-
-  $('btnAddClass').onclick = ()=>{
-    const nm = ($('cName').value||'').trim();
-    if(!nm){ toast('填一下课程名'); return; }
-    let s, e;
-    const P = periods();
-    if($('cManualRow').style.display !== 'none'){
-      s = $('cStart').value; e = $('cEnd').value;
-    } else {
-      if(pSel.a < 0){ toast('点一下节次'); return; }
-      s = P[pSel.a].s;
-      e = P[pSel.b].e;
-    }
-    if(!s || !e){ toast('请填写上课和下课时间'); return; }
-    if(t2m(e) <= t2m(s)){ toast('结束时间要晚于开始'); return; }
-    const wkStr = ($('cWeeks').value||'').trim();
-    if(wkStr && !parseWeeks(wkStr)){ toast('请填写有效周次，如 1-8,10'); return; }
-    if(!state.week[curDow]) state.week[curDow]=[];
-    const c = { id:uid(), name:nm, place:($('cPlace').value||'').trim(),
-                start:s, end:e, weeks:wkStr };
-    if(state.week[curDow].some(x=>courseKey(curDow,x)===courseKey(curDow,c))){
-      toast('这节课已在课表中'); return;
-    }
-    state.week[curDow].push(c);
-    state.week[curDow].sort((a,b)=> t2m(a.start)-t2m(b.start));
-    invalidateCourseDays([{dow:curDow, c}]);
-    state.pause = false; state.seeded = false;
-    save();
-    $('cName').value=''; $('cPlace').value=''; $('cWeeks').value='';
-    pSel = { a:-1, b:-1 };
-    renderWeek(); renderToday();
-    toast('已添加 · '+(wkStr ? weeksLabel(wkStr) : '每周'));
-  };
+  $('newCourse').onclick = ()=>openCourse();
 
   $('btnMyTable').onclick = ()=>{
     const n = importMyTable();
@@ -3386,6 +3479,7 @@ function bindStatic(){
   window.addEventListener('popstate', ()=>{ if(!history.state?.sheet) closeSheet(); });
   document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeSheet(); });
   window.visualViewport?.addEventListener('resize', syncViewport);
+  window.addEventListener('resize', syncViewport);
   window.visualViewport?.addEventListener('scroll', syncViewport);
   document.addEventListener('focusin',syncViewport);
   document.addEventListener('focusout',()=>requestAnimationFrame(syncViewport));

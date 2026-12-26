@@ -135,6 +135,7 @@ test('手动增删一门课只重排上课日期，保留其他日期和过去�
     return __dp.state.days;
   });
   await page.click('[data-pg="pgWeek"]');
+  await page.tap('#newCourse');
   await page.fill('#cName','实验');
   await page.fill('#cWeeks','1');
   await page.locator('#cPeriods button').first().click();
@@ -145,6 +146,110 @@ test('手动增删一门课只重排上课日期，保留其他日期和过去�
   assert.deepEqual(await days(), original);
   await page.reload();
   assert.deepEqual(await days(), original);
+});
+
+test('手机课表改期保留课程 ID、手动安排和自定义时间，保存键在小屏可用',async ()=>{
+  await open();
+  await page.setViewportSize({width:320,height:568});
+  await page.evaluate(()=>{
+    __dp.week({1:[{id:'lab',name:'实验',start:'08:00',end:'09:35',weeks:'1'}]});
+    __dp.state.days['2026-09-08']=[{id:'m',name:'取快递',type:'other',s:1100,e:1120,auto:false}];
+  });
+  await page.tap('[data-pg="pgWeek"]');
+  await page.tap('.course-edit');
+  await page.tap('#courseDays button:nth-child(2)');
+  await page.tap('#cPeriods button:nth-child(2)');
+  await page.tap('#cManual');
+  assert.equal(await page.inputValue('#cStart'),'10:05');
+  assert.equal(await page.inputValue('#cEnd'),'11:40');
+  await page.fill('#cStart','10:25');
+  await page.tap('#cManual');
+  await page.tap('#cManual');
+  assert.equal(await page.inputValue('#cStart'),'10:25');
+  await page.fill('#cWeeks','1-3');
+  await page.fill('#cPlace','理科楼 301');
+  await page.fill('#cName','物理实验');
+  await page.focus('#cPlace');
+  await page.setViewportSize({width:320,height:350});
+  await page.waitForFunction(()=>{
+    const r=document.getElementById('btnAddClass').getBoundingClientRect();
+    const field=document.getElementById('cPlace').getBoundingClientRect();
+    return r.bottom<=innerHeight && r.top>0 && document.elementFromPoint(r.x+10,r.y+10).id==='btnAddClass'
+      && field.bottom<=r.top && field.top>=document.getElementById('sheetTitle').getBoundingClientRect().bottom
+      && document.getElementById('sheet').scrollWidth<=innerWidth;
+  });
+  await page.tap('#btnAddClass');
+  await page.waitForFunction(()=>!history.state?.sheet);
+  await page.reload();
+  const state=await page.evaluate(()=>__dp.state);
+  assert.deepEqual(state.week[1],[]);
+  assert.deepEqual(state.week[2],[{id:'lab',name:'物理实验',start:'10:25',end:'11:40',weeks:'1-3',place:'理科楼 301'}]);
+  assert.ok(!state.days['2026-09-07']?.some(b=>b.id==='class-lab'));
+  assert.ok(state.days['2026-09-08'].some(b=>b.id==='m'));
+  assert.ok(state.days['2026-09-08'].some(b=>b.id==='class-lab' && b.s===625));
+});
+
+test('手机课表改期遇到重复课程或其他页面更新时保留草稿',async ()=>{
+  await open();
+  await page.evaluate(()=>{
+    const c={name:'英语',start:'08:00',end:'09:35'};
+    __dp.week({1:[{...c,id:'one'}],2:[{...c,id:'two'}]});
+  });
+  await page.tap('[data-pg="pgWeek"]');
+  await page.tap('.course-edit');
+  await page.tap('#courseDays button:nth-child(2)');
+  await page.tap('#btnAddClass');
+  assert.match(await page.innerText('#toast'),/已在课表/);
+  assert.equal(await page.evaluate(()=>__dp.state.week[1].length),1);
+  await page.fill('#cName','草稿');
+  const other=await secondTab();
+  await other.tap('[data-pg="pgWeek"]');
+  await other.tap('.course-edit');
+  await other.fill('#cName','英语听力');
+  await other.tap('#btnAddClass');
+  await page.bringToFront();
+  await page.tap('#btnAddClass');
+  assert.match(await page.innerText('#toast'),/其他页面/);
+  assert.equal(await page.inputValue('#cName'),'草稿');
+  assert.equal(await page.evaluate(()=>__dp.state.week[1][0].name),'英语听力');
+  await other.close();
+});
+
+test('时间轴嵌套日程只显示真实空档，点击填入起止并预览冲突',async ()=>{
+  await open();
+  await page.setViewportSize({width:320,height:568});
+  await page.evaluate(()=>{
+    __dp.state.days['2026-09-07']=[[650,750],[670,690],[770,790]].map(([s,e],i)=>
+      ({id:'p'+i,type:'other',name:'活动'+i,s,e,auto:false}));
+    __dp.goto('2026-09-07');
+  });
+  assert.equal(await page.locator('#tl .gap').count(),1);
+  await page.tap('#tl .gap button');
+  assert.equal(await page.inputValue('#edStart'),'12:30');
+  assert.equal(await page.inputValue('#edEnd'),'12:50');
+  assert.equal(await page.innerText('#timeNote'),'');
+  await page.tap('#adDur [data-m="30"]');
+  assert.match(await page.innerText('#timeNote'),/活动2/);
+  await page.tap('#adDur [data-m="15"]');
+  assert.equal(await page.innerText('#timeNote'),'');
+  await page.tap('#edSave');
+  assert.ok(await page.evaluate(()=>__dp.state.days['2026-09-07'].some(b=>b.s===750 && b.e===765)));
+});
+
+test('手机临时加课可选择仅这一天，刷新和重排均保留且不加入周课表',async ()=>{
+  await open();
+  await page.tap('#quickAdd');
+  await page.tap('#edType [data-t="class"]');
+  assert.equal(await page.inputValue('#adRepeat'),'weekly');
+  await page.selectOption('#adRepeat','once');
+  await page.fill('#edName','临时讲座');
+  await page.fill('#edStart','15:00');
+  await page.tap('#edSave');
+  await page.waitForFunction(()=>!history.state?.sheet);
+  await page.reload();
+  await page.tap('#btnRegen');
+  assert.match(await page.innerText('#tl .b-class'),/临时讲座/);
+  assert.equal(await page.evaluate(()=>__dp.state.week[1].length),0);
 });
 
 test('睡前一小时不排学习，18 点后只安排复习', async () => {
