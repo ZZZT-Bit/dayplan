@@ -1,7 +1,7 @@
 /* 同一域名下可能还有其他 GitHub Pages 应用，只管理本路径的缓存。 */
 const SCOPE = self.registration.scope;
 const PREFIX = 'dayplan-' + SCOPE + ':';
-const CACHE = PREFIX + 'v3';
+const CACHE = PREFIX + 'v4';
 const SHELL = new URL('index.html', SCOPE).href;
 const ASSETS = ['index.html', 'manifest.json', 'icons/maskable-192.png', 'icons/maskable-512.png']
   .map(path => new URL(path, SCOPE).href);

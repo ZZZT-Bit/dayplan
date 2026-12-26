@@ -531,6 +531,8 @@ body.keyboard .toast{bottom:calc(var(--keyboard,0px) + 14px)!important}
   .welcome{padding:17px}
   .nowbar{padding-inline:10px}
   #nbJump{gap:6px}
+  #ttDate{width:55%}
+  #ttTime{width:45%}
   .form{padding:12px}
   select{padding-left:7px}
 }
@@ -557,6 +559,7 @@ body.keyboard .toast{bottom:calc(var(--keyboard,0px) + 14px)!important}
 </header>
 
 <div class="wrap">
+  <div id="storageWarning" role="alert"></div>
   <!-- 今天 -->
   <div class="page on" id="pgToday">
     <div class="dates" id="dates" role="group" aria-label="选择日期"></div>
@@ -998,7 +1001,8 @@ function clamp(v,a,b){ return v<a?a:v>b?b:v; }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 /* ---------------- state ---------------- */
-let state = {
+function defaultState(){
+  return {
   settings:{ wake:'07:00', sleep:'23:30', lunch:'12:00', dinner:'18:00',
              deepLen:90, pracLen:60, lightLen:45, maxDeep:2, buffer:10, lead:10, maxStudy:300,
              commute:30,
@@ -1013,28 +1017,106 @@ let state = {
   pause:false,      // true = 全部清空过，暂停自动生成
   todos:[],         // 待办
   seeded:false
-};
-
+  };
+}
+let state = defaultState();
+let readFailed = false;
+let unreadableData = null;
+function storageWarning(message){
+  const el = $('storageWarning');
+  el.textContent = message;
+  el.className = message ? 'banner banner-warn' : '';
+}
 function save(){
-  try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){}
+  if(readFailed) return;
+  try{
+    localStorage.setItem(KEY, JSON.stringify(state));
+    storageWarning('');
+  }catch(e){
+    storageWarning('这次修改没有存到设备。请先到设置导出备份，再检查可用空间和浏览器存储权限。');
+  }
+}
+
+// 先在独立对象中检查和补齐旧备份的可选字段，避免把坏数据写入当前存档。
+function readState(raw){
+  const data = JSON.parse(raw);
+  const object = x=>x!==null && typeof x==='object' && !Array.isArray(x);
+  const str = x=>typeof x==='string';
+  const date = x=>str(x) && /^\d{4}-\d\d-\d\d$/.test(x) && ymd(parseYmd(x))===x;
+  const time = x=>str(x) && /^([01]?\d|2[0-3]):[0-5]\d$/.test(x);
+  const item = x=>object(x) && str(x.id) && x.id.length>0;
+  const valid = ok=>{ if(!ok) throw new Error('无效的存档'); };
+  valid(object(data) && object(data.settings) && object(data.week));
+  valid(Object.keys(data.settings).length>0 || Object.keys(data.week).length>0);
+  const next = defaultState();
+  const s = {...next.settings, ...data.settings};
+  // 旧版作息框允许清空，空值按默认作息恢复。
+  for(const k of ['wake','sleep','lunch','dinner','termStart']){
+    if(s[k]==='') s[k] = next.settings[k];
+  }
+  valid(['wake','sleep','lunch','dinner'].every(k=>time(s[k])) && date(s.termStart));
+  for(const k of ['deepLen','pracLen','lightLen','maxDeep','buffer','lead','maxStudy','commute','mealLen']){
+    if(s[k]!=null) valid(Number.isFinite(+s[k]) && +s[k]>=0);
+  }
+  if(s.pcfg!=null){
+    valid(object(s.pcfg));
+    if(s.pcfg.len!=null) valid(+s.pcfg.len>0);
+    for(const key of ['amCount','pmCount','evCount']){
+      if(s.pcfg[key]!=null) valid(Number.isInteger(+s.pcfg[key]) && +s.pcfg[key]>=0 && +s.pcfg[key]<=1440);
+    }
+  }
+  next.settings = s;
+  for(const [dow,courses] of Object.entries(data.week)){
+    valid(/^[1-7]$/.test(dow) && Array.isArray(courses));
+    valid(courses.every(c=>item(c) && str(c.name) && time(c.start) && time(c.end)));
+    next.week[dow] = courses;
+  }
+  const lists = {
+    days:b=>item(b) && str(b.name) && Object.hasOwn(TYPES,b.type) &&
+            Number.isFinite(b.s) && Number.isFinite(b.e) && b.s>=0 && b.e>b.s && b.e<=1440,
+    done:str, notified:str, history:r=>item(r) && Number.isFinite(r.min)
+  };
+  for(const [key,check] of Object.entries(lists)){
+    if(data[key]===undefined) continue;
+    valid(object(data[key]));
+    for(const [ds,list] of Object.entries(data[key])){
+      valid(date(ds) && Array.isArray(list) && list.every(check));
+      next[key][ds] = list;
+    }
+  }
+  for(const key of ['cleared','energy']){
+    if(data[key]===undefined) continue;
+    valid(object(data[key]));
+    for(const [ds,value] of Object.entries(data[key])){
+      valid(date(ds) && (key==='energy' ? [1,2,3].includes(value) : typeof value==='boolean'));
+      next[key][ds] = value;
+    }
+  }
+  if(data.todos!==undefined){
+    valid(Array.isArray(data.todos) && data.todos.every(t=>item(t) && str(t.text) &&
+      (t.day==null || date(t.day)) && (t.remindOn==null || date(t.remindOn)) &&
+      (t.atMin==null || (Number.isInteger(t.atMin) && t.atMin>=0 && t.atMin<1440))));
+    next.todos = data.todos;
+  }
+  next.pause = !!data.pause;
+  next.seeded = data.seeded===true;
+  return next;
 }
 function load(){
+  let raw;
   try{
-    const raw = localStorage.getItem(KEY);
+    raw = localStorage.getItem(KEY);
     if(!raw) return false;
-    const o = JSON.parse(raw);
-    state = Object.assign(state, o);
-    state.settings = Object.assign({wake:'07:00',sleep:'23:30',lunch:'12:00',dinner:'18:00',
-      deepLen:90,pracLen:60,lightLen:45,maxDeep:2,buffer:10,lead:10,maxStudy:300,commute:30,
-      termStart:DEFAULT_TERM_START, pcfg:null}, o.settings||{});
-    state.week = Object.assign({1:[],2:[],3:[],4:[],5:[],6:[],7:[]}, o.week||{});
-    state.days = o.days||{}; state.done = o.done||{}; state.notified = o.notified||{};
-    state.cleared = o.cleared||{}; state.pause = !!o.pause;
-    state.energy = o.energy||{};
-    state.history = o.history||{};
-    state.todos = Array.isArray(o.todos) ? o.todos : [];
+    state = readState(raw);
     return true;
-  }catch(e){ return false; }
+  }catch(e){
+    readFailed = true;
+    unreadableData = raw;
+    if(raw) $('btnExport').textContent = '导出原始存档（待修复）';
+    storageWarning(raw ? '原存档格式异常，已暂停保存。请在设置中导出原始存档，再尝试恢复备份。'
+                       : '无法读取原存档，已暂停保存。请检查浏览器存储权限。');
+    return false;
+  }
 }
 
 /* ---------------- 待办 ----------------
@@ -1067,7 +1149,7 @@ function todoVisible(){
   const list = state.todos;
   if(tdFilter==='todo') return list.filter(t=>!t.done);
   if(tdFilter==='done') return list.filter(t=>t.done);
-  if(tdFilter==='today') return list.filter(t=> (t.day||'') === todayStr());
+  if(tdFilter==='today') return list.filter(t=> (t.remindOn||t.day) === todayStr());
   return list;
 }
 /* 把一组待办拼成 HTML。overdueFirst=true 时把「拖了好几天」单独分组置顶 */
@@ -1075,7 +1157,7 @@ function todoHTML(list, overdueFirst){
   if(!list.length) return '';
   const now = Date.now();
   const yest = ymd(new Date(now - 86400000));
-  const old = overdueFirst ? list.filter(t=>!t.done && (t.day||'') < yest) : [];
+  const old = overdueFirst ? list.filter(t=>!t.done && (t.remindOn||t.day||'') < yest) : [];
   let html = '';
   if(old.length){
     html += '<div class="sect" style="margin-top:0">拖了好几天的 <span class="sp"></span>'+
@@ -1106,22 +1188,29 @@ function openTodoTime(id){
   sh.innerHTML =
     '<h3>什么时候提醒</h3>'+
     '<div class="hint" style="margin:0 0 12px">'+esc(t.text)+'</div>'+
-    '<input type="time" id="ttTime" value="'+(cur||'20:00')+'">'+
+    '<div class="frow"><input type="date" id="ttDate" aria-label="提醒日期" min="'+todayStr()+'">'+
+    '<input type="time" id="ttTime" aria-label="提醒时间" value="'+(cur||'20:00')+'"></div>'+
     '<div class="frow" style="margin-top:16px">'+
       '<button class="btn ghost sm" id="ttClear" style="flex:1">取消提醒</button>'+
       '<button class="btn sm" id="ttSave" style="flex:2">设好</button>'+
     '</div>'+
-    '<div class="hint">待办提醒需要保持页面打开，导出的日历只包含时间安排。</div>';
+    '<div class="hint">仅在所选日期提醒一次。请保持页面打开，日历导出不包含待办。</div>';
+  $('ttDate').value = t.remindOn>=todayStr() ? t.remindOn : todayStr();
   $('ttSave').onclick = ()=>{
-    const v = $('ttTime').value;
-    if(!v){ toast('选个时间'); return; }
+    const v = $('ttTime').value, ds = $('ttDate').value;
+    if(!v || !ds){ toast('请填写日期和时间'); return; }
+    if(ds<todayStr() || (ds===todayStr() && t2m(v)<Math.floor(nowMin()))){
+      toast('时间已过，请选稍后的时间或其他日期'); return;
+    }
+    if(t.atMin!==t2m(v) || (t.remindOn||t.day)!==ds) resetReminder(ds,'todo:'+t.id);
     t.atMin = t2m(v);
-    t.day = todayStr();
+    t.remindOn = ds;
     save(); closeSheet(); renderTodo();
-    toast('到 '+v+' 会提醒你');
+    toast((ds===todayStr()?'今天':ds)+' '+v+' 提醒');
   };
   $('ttClear').onclick = ()=>{
     delete t.atMin;
+    delete t.remindOn;
     save(); closeSheet(); renderTodo();
     toast('已取消提醒');
   };
@@ -1182,14 +1271,17 @@ function tdRow(t, now){
     // 设了时间点的待办，显示几点的钟
     if(t.atMin != null){
       const h = Math.floor(t.atMin/60), mi = t.atMin%60;
-      meta = '<span class="td-time">⏰ '+pad(h)+':'+pad(mi)+'</span>' + (meta?' · '+meta:'');
+      const ds = t.remindOn || t.day;
+      const label = ds===todayStr() ? '今天' : esc(ds);
+      const past = ds<todayStr() || (ds===todayStr() && t.atMin<Math.floor(nowMin()));
+      meta = '<span class="'+(past?'td-late':'td-time')+'">'+(past?'已过 · ':'⏰ ')+label+' '+pad(h)+':'+pad(mi)+'</span>';
     }
   }
   return '<div class="td'+(t.done?' done':'')+'">'+
-    '<button class="box" data-tg="'+t.id+'" aria-label="'+(t.done?'取消完成':'完成')+'"></button>'+
-    '<div class="tx" data-set="'+t.id+'"><div class="tt">'+esc(t.text)+'</div>'+
+    '<button class="box" data-tg="'+esc(t.id)+'" aria-label="'+(t.done?'取消完成':'完成')+'"></button>'+
+    '<div class="tx" data-set="'+esc(t.id)+'"><div class="tt">'+esc(t.text)+'</div>'+
       (meta?'<div class="tm">'+meta+'</div>':'')+'</div>'+
-    '<button class="x" data-rm="'+t.id+'" aria-label="删除">✕</button></div>';
+    '<button class="x" data-rm="'+esc(t.id)+'" aria-label="删除">✕</button></div>';
 }
 
 /* ---------------- planner ---------------- */
@@ -1202,9 +1294,18 @@ function normClasses(dow, dateStr){
   }).sort((a,b)=>a.s-b.s);
 }
 
+function manualBlocks(dateStr){
+  return (state.days[dateStr] || []).filter(b=>b.auto===false);
+}
 function generatePlan(dateStr){
   const st = state.settings;
-  const classes = normClasses(dowOf(dateStr), dateStr);
+  const manual = manualBlocks(dateStr);
+  const reserved = new Set(manual.map(b=>b.id));
+  // 单日修改覆盖该天对应的周课。兼容旧版从「加一段」同步的随机课程 ID。
+  const classes = normClasses(dowOf(dateStr),dateStr).filter(c=>
+    !reserved.has(c.id) && !manual.some(b=>b.type==='class' && b.s===c.s && b.e===c.e && b.name===c.name));
+  classes.push(...manual.filter(b=>b.type==='class'));
+  classes.sort((a,b)=>a.s-b.s);
   const wake = t2m(st.wake);
 
   // 睡觉时间：早于起床时间说明是「次日凌晨」，换算成 +24h
@@ -1213,7 +1314,7 @@ function generatePlan(dateStr){
   // 时间轴只画到当天 24:00
   const dayEnd = Math.min(sleepM, 1440);
 
-  const fixed = classes.slice();
+  const fixed = classes.concat(manual.filter(b=>b.type!=='class'));
 
   // 「去教室」在下面、排完饭之后再生成——否则它会抢走早饭的位置
 
@@ -1229,6 +1330,7 @@ function generatePlan(dateStr){
     { name:'晚饭', anchor: t2m(st.dinner),  maxShift: 210, dur:MEAL_LEN }
   ];
   MEALS.forEach(m=>{
+    if(manual.some(b=>b.type==='meal' && (b.name===m.name || Math.abs(b.s-m.anchor)<60))) return;
     const from = Math.max(m.anchor, wake);
     const until = Math.min(from + m.maxShift, dayEnd);
     const durs = [m.dur, 40, 30, 20].filter((d,i,a)=> d <= m.dur && a.indexOf(d) === i);
@@ -1314,8 +1416,7 @@ function generatePlan(dateStr){
     if(ate < 30) return;                       // 短餐：不额外歇
     const rest = m.name==='午饭' ? 25 : (ate >= 45 ? 15 : 10);
     // 后面紧跟着课/去教室就不歇了（没时间）
-    const nextBusy = fixed.some(o=> o !== m && o.s >= m.e && o.s - m.e < rest &&
-                                    (o.type === 'class' || o.type === 'commute'));
+    const nextBusy = fixed.some(o=>o!==m && o.s<m.e+rest && o.e>m.e);
     if(nextBusy) return;
     if(m.e + rest <= dayEnd){
       fixed.push({id:autoId(dateStr,'rest',m.e),type:'rest',fixed:true,
@@ -1345,7 +1446,9 @@ function generatePlan(dateStr){
   const out = [];
   const ctx = {
     dateStr,
-    deepCount: 0, studyTotal: 0,
+    deepCount: manual.filter(b=>b.type==='deep').length,
+    studyTotal: manual.filter(b=>['deep','practice','light'].includes(b.type))
+                      .reduce((sum,b)=>sum+b.e-b.s,0),
     BUF: +st.buffer || 0,
     DEEP: +st.deepLen || 90,
     PRAC: +st.pracLen || 60,
@@ -1365,31 +1468,13 @@ function generatePlan(dateStr){
   }
 
   const blocks = fixed.concat(out).sort((a,b)=>a.s-b.s);
-  // 防重叠：后一块被前一块压住就顺延。
-  // 但「课」不能顺延——课的时间是硬的，顺延它等于改课表。
-  // 同时段两门课（冲突）时，第二门原地保留，并在名字上标出冲突。
-  const clean = [];
+  // 手动调整过的自动块仍保留原 ID，新生成的同名 ID 不能抢走勾选和提醒。
   for(const b of blocks){
-    const last = clean[clean.length-1];
-    if(last && b.s < last.e){
-      if(b.type === 'class'){
-        // 与已有的课冲突：保留但标记，不吞掉
-        const clash = clean.filter(x => x.type==='class' && b.s < x.e && b.e > x.s);
-        if(clash.length){
-          b.clash = true;
-          b.name = b.name + '（与「' + clash[0].name + '」冲突）';
-        } else {
-          b.s = last.e;
-          if(b.e - b.s < 10) continue;
-        }
-      } else {
-        b.s = last.e;
-        if(b.e - b.s < 10) continue;
-      }
-    }
-    clean.push(b);
+    if(b.auto===false) continue;
+    while(reserved.has(b.id)) b.id += '-auto';
+    reserved.add(b.id);
   }
-  return clean;
+  return blocks;
 }
 
 /* 精力曲线：不同时段适合做什么，返回优先级数组 */
@@ -1582,6 +1667,23 @@ function tdNoteText(lv){
        : '按「一般」排';
 }
 
+// 课表变动后若当天不再有课，仍保留手动添加的事项。
+function refreshCourseDay(ds){
+  const manual = manualBlocks(ds);
+  if(!manual.length) delete state.days[ds];
+  else state.days[ds] = activeCourses(dowOf(ds),ds).length ? generatePlan(ds) : manual;
+}
+
+function refreshSettings(termChanged = false){
+  const today = todayStr();
+  for(const [ds,blocks] of Object.entries(state.days)){
+    if(ds<today || !blocks.length) continue;
+    if(termChanged) refreshCourseDay(ds);
+    else if(blocks.some(b=>b.auto!==false)) state.days[ds] = generatePlan(ds);
+  }
+  save(); renderToday(); renderWeek(); fillSettings();
+}
+
 // 课程变动只影响今天及以后、星期和周次都命中的日期。保留手动清空标记。
 function invalidateCourseDays(changes, exceptDate){
   const today = todayStr(), removed = {};
@@ -1590,7 +1692,7 @@ function invalidateCourseDays(changes, exceptDate){
     const dow = dowOf(ds), week = weekOfDate(ds);
     if(changes.some(x=>x.dow===dow && weekHit(x.c.weeks,week))){
       removed[ds] = state.days[ds];
-      delete state.days[ds];
+      refreshCourseDay(ds);
     }
   }
   return removed;
@@ -1982,6 +2084,14 @@ function renderToday(){
   const nm = nowMin();
   let nowPlaced = false;
 
+  // 按当前时间重新判断，编辑或删除后不再保留过期的冲突提示。
+  const conflicts = new Set();
+  let latest;
+  for(const b of blocks){
+    if(latest && b.s<latest.e){ conflicts.add(latest); conflicts.add(b); }
+    if(!latest || b.e>latest.e) latest=b;
+  }
+
   blocks.forEach((b, i)=>{
     const prev = blocks[i-1];
     if(prev && b.s - prev.e >= 20){
@@ -2008,14 +2118,14 @@ function renderToday(){
     if(done) row.classList.add('is-done');
     else if(isNow) row.classList.add('is-now');
     else if(isPast) row.classList.add('is-past');
-    if(b.clash) row.classList.add('is-clash');
+    if(conflicts.has(b)) row.classList.add('is-clash');
 
     row.innerHTML =
       '<div class="tg"><div class="t1">'+m2t(b.s)+'</div><div class="t2">'+m2t(b.e)+'</div></div>'+
       '<div class="bd">'+
         '<button class="card '+T.cls+'" style="min-height:'+h+'px" data-id="'+esc(b.id)+'">'+
           '<span class="nm">'+esc(b.name)+'</span>'+
-          '<span class="mt">'+(isNow?'进行中 · ':'')+T.label+(b.place?' · '+esc(b.place):'')+' · '+durText(dur)+'</span>'+
+          '<span class="mt">'+(conflicts.has(b)?'时间冲突 · ':'')+(isNow?'进行中 · ':'')+T.label+(b.place?' · '+esc(b.place):'')+' · '+durText(dur)+'</span>'+
         '</button>'+
         (canCheck
           ? '<button class="chk'+(done?' done':'')+'" data-chk="'+esc(b.id)+'" style="--tc:'+T.color+'" '+
@@ -2246,22 +2356,22 @@ function openEdit(id){
       '<button class="btn danger sm" id="edDel" style="flex:1">删除</button>'+
       '<button class="btn sm" id="edSave" style="flex:2">保存</button>'+
     '</div>'+
-    '<div class="hint">'+(b.type==='class' ? '这段来自周课表，改这里只影响今天。' : '改完就锁定在这一天，重新生成会覆盖它。')+'</div>';
+    '<div class="hint">修改只对这一天生效，智能安排会保留手动修改。</div>';
 
   let chosen = b.type;
   sh.querySelectorAll('#edType button').forEach(btn=>{
     btn.onclick = ()=>{
+      const input = $('edName');
+      if(!input.value.trim() || input.value===defaultName(chosen)) input.value = defaultName(btn.dataset.t);
       chosen = btn.dataset.t;
       sh.querySelectorAll('#edType button').forEach(x=>x.classList.toggle('on', x===btn));
-      if(!sh.querySelector('#edName')||sh.querySelector('#edName').value===b.name){
-        $('edName').value = defaultName(chosen);
-      }
     };
   });
   $('edSave').onclick = ()=>{
     if(!$('edStart').value || !$('edEnd').value){ toast('请填写起止时间'); return; }
     const s = t2m($('edStart').value), e = t2m($('edEnd').value);
     if(e<=s){ toast('结束时间要晚于开始时间'); return; }
+    if(b.s!==s || b.type!==chosen) resetReminder(curDate,b.id+'@start',b.id+'@lead');
     b.type = chosen;
     b.name = ($('edName').value||'').trim() || defaultName(chosen);
     b.place = $('edPlace') ? $('edPlace').value.trim() : '';
@@ -2353,10 +2463,14 @@ function openAdd(){
     if(e<=s){ toast('结束时间要晚于开始时间'); return; }
     const nmTxt = ($('edName').value||'').trim()||defaultName(chosen);
     const nb = { id:uid(), type:chosen, name:nmTxt, place:'', s, e, auto:false };
-    // 上课是硬约束：先把和它撞车的块摘掉，避免时间轴重叠
+    // 保留同一时段的手动安排、其他课和已完成记录，只移除撞车的自动块。
     let dropped = 0;
     if(chosen === 'class'){
-      const keep = blocks.filter(b=> !(b.s < e && b.e > s));
+      if(blocks.some(b=>b.type==='class' && b.name===nmTxt && b.s===s && b.e===e)){
+        toast('这一天已有这节课'); return;
+      }
+      const keep = blocks.filter(b=> b.auto===false || b.type==='class' ||
+        (state.done[curDate]||[]).includes(b.id) || !(b.s < e && b.e > s));
       dropped = blocks.length - keep.length;
       blocks.length = 0; blocks.push.apply(blocks, keep);
     }
@@ -2368,11 +2482,16 @@ function openAdd(){
     if(chosen === 'class'){
       const dow = dowOf(curDate);
       if(!state.week[dow]) state.week[dow] = [];
-      const dup = state.week[dow].some(c=> c.name===nmTxt && t2m(c.start)===s && t2m(c.end)===e);
+      const dup = activeCourses(dow,curDate).find(c=>c.name===nmTxt && t2m(c.start)===s && t2m(c.end)===e);
+      // 已同步周课表的课程由课表管理，单日编辑后才作为手动安排保留。
+      nb.fixed = true;
+      delete nb.auto;
       if(dup){
+        nb.id = 'class-'+dup.id;
         syncMsg = '（课表里已有）';
       } else {
         const c = { id:uid(), name:nmTxt, place:'', start:m2t(s), end:m2t(e) };
+        nb.id = 'class-'+c.id;
         state.week[dow].push(c);
         invalidateCourseDays([{dow, c}], curDate);
         state.week[dow].sort((a,b)=> t2m(a.start)-t2m(b.start));
@@ -2477,6 +2596,10 @@ $('alSnooze').onclick = ()=>{
   if(alarmQueue.length) showNextAlarm();
 };
 
+function resetReminder(ds,...keys){
+  if(state.notified[ds]) state.notified[ds] = state.notified[ds].filter(k=>!keys.includes(k));
+}
+
 function checkAlarms(){
   const ds = todayStr();
   const blocks = planOf(ds);
@@ -2485,6 +2608,7 @@ function checkAlarms(){
   const lead = +state.settings.lead || 0;
 
   blocks.forEach(b=>{
+    if(state.done[ds]?.includes(b.id)) return;
     // 开始提醒
     const k1 = b.id+'@start';
     if(!noted.includes(k1) && nm >= b.s && nm - b.s < 1.2){
@@ -2506,7 +2630,7 @@ function checkAlarms(){
 
   // 带时间点的待办也要响（比如「20:00 给学长发邮件」）
   (state.todos||[]).forEach(t=>{
-    if(t.done || t.atMin == null) return;
+    if(t.done || t.atMin == null || (t.remindOn || t.day)!==ds) return;
     const k = 'todo:'+t.id;
     if(noted.includes(k)) return;
     if(nm >= t.atMin && nm - t.atMin < 1.2){
@@ -2599,7 +2723,15 @@ function exportICS(days = 1){
 /* ---------------- bulk parse ---------------- */
 const DAYMAP = {'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'日':7,'天':7,
                 '1':1,'2':2,'3':3,'4':4,'5':5,'6':6,'7':7};
+function courseKey(dow,c){
+  return JSON.stringify([+dow,c.name,c.place||'',t2m(c.start),t2m(c.end),weeksLabel(c.weeks)]);
+}
 function parseBulk(text){
+  const seen = new Set();
+  for(const [dow, courses] of Object.entries(state.week)){
+    courses.forEach(c=>seen.add(courseKey(dow,c)));
+  }
+  let duplicates = 0;
   const lines = text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
   const added = []; const failed = [];
   lines.forEach(line=>{
@@ -2637,9 +2769,13 @@ function parseBulk(text){
     if(at.length>1){ name = at[0].trim(); place = at.slice(1).join(' ').trim(); }
     name = name.replace(/^[-—:：,，、\s]+|[-—:：,，、\s]+$/g,'');
     if(!name) name = '上课';
-    added.push({dow, c:{ id:uid(), name, place, start:s, end:e, weeks }});
+    const c = { id:uid(), name, place, start:s, end:e, weeks };
+    const key = courseKey(dow,c);
+    if(seen.has(key)){ duplicates++; return; }
+    seen.add(key);
+    added.push({dow, c});
   });
-  if(!added.length) return {ok:0, fail:failed};
+  if(!added.length) return {ok:0, fail:failed, duplicates};
   added.forEach(x=>{
     if(!state.week[x.dow]) state.week[x.dow]=[];
     state.week[x.dow].push(x.c);
@@ -2652,7 +2788,7 @@ function parseBulk(text){
   state.seeded = false;
   save();
   renderAll();
-  return {ok: added.length, fail: failed};
+  return {ok: added.length, fail: failed, duplicates};
 }
 
 /* ---------------- 我的课表（第 1 周 = 2026-09-07；第 11 周 = 2026-11-16 那周） ----------------
@@ -2770,6 +2906,11 @@ function renderPeriodEditor(){
     : '<span style="color:#c85a3c">节数全是 0，课表页没有节次可选。</span>';
 
   const commit = ()=>{
+    if(Array.from(box.querySelectorAll('input')).some(el=>!el.value || !el.validity.valid)){
+      toast('请检查节次的时间、时长和数量');
+      renderPeriodEditor();
+      return;
+    }
     state.settings.pcfg = {
       len: +$('pcLen').value || 95,
       gap: Math.max(0, +$('pcGap').value || 0),
@@ -2836,8 +2977,9 @@ function bindSettings(){
   const map = {sWake:'wake', sSleep:'sleep', sLunch:'lunch', sDinner:'dinner'};
   Object.keys(map).forEach(id=>{
     $(id).onchange = ()=>{
+      if(!$(id).value){ fillSettings(); toast('请填写时间'); return; }
       state.settings[map[id]] = $(id).value;
-      state.days = {}; state.seeded = false; save(); renderToday(); renderWeek();
+      refreshSettings();
       toast('已更新，安排已重排');
     };
   });
@@ -2845,14 +2987,20 @@ function bindSettings(){
   Object.keys(num).forEach(id=>{
     $(id).onchange = ()=>{
       state.settings[num[id]] = +$(id).value;
-      if(id==='sLead'){ save(); toast('已更新提醒时间'); return; }
-      state.days = {}; state.seeded = false; save(); renderToday();
+      if(id==='sLead'){
+        const ds = todayStr();
+        for(const b of state.days[ds]||[]){
+          if(b.type==='class' && b.s>nowMin()) resetReminder(ds,b.id+'@lead');
+        }
+        save(); toast('已更新提醒时间'); return;
+      }
+      refreshSettings();
       toast('已更新，安排已重排');
     };
   });
   $('sTermStart').onchange = ()=>{
     state.settings.termStart = $('sTermStart').value || DEFAULT_TERM_START;
-    state.days = {}; save(); renderToday(); renderWeek(); fillSettings();
+    refreshSettings(true);
     toast('已更新 · 今天是第 '+weekOfDate(todayStr())+' 周');
   };
   $('tglPeriods').onclick = ()=>{
@@ -2872,31 +3020,41 @@ function bindSettings(){
   $('btnTest').onclick = ()=>{ initAudio(); beep(3); toast('这就是提醒声'); };
   $('btnReview').onclick = ()=> openReview();
   $('btnExport').onclick = ()=>{
-    const blob = new Blob([JSON.stringify(state,null,2)], {type:'application/json'});
+    const blob = new Blob([unreadableData || JSON.stringify(state,null,2)], {type:'application/json'});
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'dayplan-backup-'+todayStr()+'.json';
+    a.download = (unreadableData?'dayplan-recovery-':'dayplan-backup-')+todayStr()+'.json';
     a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1500);
     toast('已导出');
   };
   $('btnImport').onclick = ()=> $('fileIn').click();
   $('fileIn').onchange = e=>{
     const f = e.target.files[0]; if(!f) return;
+    e.target.value = '';
     const r = new FileReader();
+    r.onerror = ()=>toast('文件读取失败，原数据已保留');
     r.onload = ()=>{
-      try{
-        const o = JSON.parse(r.result);
-        if(!o.settings || !o.week) throw 0;
-        state = Object.assign(state, o);
-        if(!Array.isArray(state.todos)) state.todos = [];
-        save(); renderAll(); toast('已导入');
-      }catch(err){ toast('文件格式不对'); }
+      let next;
+      try{ next = readState(r.result); }
+      catch(err){ toast('备份格式不对，原数据已保留'); return; }
+      next.seeded = false;
+      try{ localStorage.setItem(KEY, JSON.stringify(next)); }
+      catch(err){ toast('无法保存备份，原数据已保留'); return; }
+      state = next;
+      readFailed = false;
+      unreadableData = null;
+      $('btnExport').textContent = '导出备份（JSON）';
+      pSel = {a:-1, b:-1};
+      if($('periodsBox').style.display!=='none') renderPeriodEditor();
+      storageWarning('');
+      renderAll(); toast('已导入');
     };
     r.readAsText(f);
   };
   $('btnClear').onclick = ()=>{
     if(!confirm('清空课表、安排和所有记录？此操作不可撤销。')) return;
-    localStorage.removeItem(KEY);
+    try{ localStorage.removeItem(KEY); }
+    catch(err){ toast('无法清空，请检查浏览器存储权限'); return; }
     location.reload();
   };
 }
@@ -3062,6 +3220,9 @@ function bindStatic(){
     if(!state.week[curDow]) state.week[curDow]=[];
     const c = { id:uid(), name:nm, place:($('cPlace').value||'').trim(),
                 start:s, end:e, weeks:wkStr };
+    if(state.week[curDow].some(x=>courseKey(curDow,x)===courseKey(curDow,c))){
+      toast('这节课已在课表中'); return;
+    }
     state.week[curDow].push(c);
     state.week[curDow].sort((a,b)=> t2m(a.start)-t2m(b.start));
     invalidateCourseDays([{dow:curDow, c}]);
@@ -3083,8 +3244,9 @@ function bindStatic(){
     if(!txt.trim()){ toast('先粘贴几行课表'); return; }
     const r = parseBulk(txt);
     $('bulk').value = r.fail.join('\n');
-    if(r.ok){
-      toast('导入 '+r.ok+' 节' + (r.fail.length? '，'+r.fail.length+' 行没看懂':''));
+    if(r.ok || r.duplicates){
+      toast('导入 '+r.ok+' 节'+(r.duplicates?'，跳过 '+r.duplicates+' 节重复课程':'')+
+        (r.fail.length?'，'+r.fail.length+' 行待修改':''));
     } else {
       toast('一行都没解析出来，检查格式');
     }

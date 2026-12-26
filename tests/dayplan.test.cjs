@@ -141,7 +141,6 @@ test('手动增删一门课只重排上课日期，保留其他日期和过去�
   const days = () => page.evaluate(() => __dp.state.days);
   assert.ok((await days())['2026-09-07'].some(b => b.name==='实验'));
   await page.click('#wkList [data-del]');
-  delete original['2026-09-07'];
   assert.deepEqual(await days(), original);
   await page.reload();
   assert.deepEqual(await days(), original);
@@ -306,4 +305,139 @@ test('切换精力可恢复原计划，空闲时长扣除重叠安排', async ()
   await page.tap('#toast .undo');
   assert.equal(await page.getAttribute('[data-en="2"]','aria-pressed'),'true');
   assert.deepEqual(await page.evaluate(()=>__dp.state.days),original);
+});
+
+test('修改作息和重新生成保留历史及手动安排，自动学习避开手动时间', async () => {
+  await open();
+  await page.evaluate(()=>{
+    __dp.state.days['2026-09-06']=[{id:'old',type:'other',name:'昨天',s:500,e:560}];
+    __dp.state.days['2026-09-07']=[{id:'m',type:'practice',name:'手动练习',s:480,e:550,auto:false}];
+    __dp.goto('2026-09-07');
+  });
+  await page.tap('[data-pg="pgSet"]');
+  await page.selectOption('#sMaxStudy','120');
+  await page.reload();
+  const read = ()=>page.evaluate(()=>__dp.state.days);
+  assert.equal((await read())['2026-09-06'][0].name,'昨天');
+  assert.equal((await read())['2026-09-07'].length,1);
+  await page.tap('#btnRegen');
+  const result = (await read())['2026-09-07'];
+  assert.equal(result.filter(b=>b.id==='m').length,1);
+  assert.ok(result.every(b=>b.id==='m'||b.e<=480||b.s>=550));
+  const study = result.filter(b=>['practice','light','deep'].includes(b.type));
+  assert.ok(study.reduce((min,b)=>min+b.e-b.s,0)<=120);
+});
+
+test('手动事项与新课撞时，两项均保留并提示冲突',async ()=>{
+  await open();
+  await page.evaluate(()=>{
+    __dp.state.days['2026-09-07']=[{id:'manual',name:'开会',type:'other',auto:false,s:600,e:660}];
+    __dp.goto('2026-09-07');
+  });
+  await page.tap('#quickAdd');
+  await page.tap('#edType [data-t="class"]');
+  await page.fill('#edName','英语');
+  await page.fill('#edStart','10:20');
+  await page.tap('#edSave');
+  await page.reload();
+  assert.equal(await page.locator('.row.is-clash').count(),2);
+  assert.match(await page.innerText('#alName'),/10 分钟后上课/);
+  await page.tap('#alOk');
+  await page.tap('#btnRegen');
+  assert.equal(await page.locator('#tl .b-class').count(),1);
+  assert.equal(await page.locator('#tl .b-other').count(),1);
+  assert.equal(await page.locator('.row.is-clash').count(),2);
+});
+
+test('待办已提醒后当天改时间再次响，次日不会重复提醒',async ()=>{
+  await open();
+  await page.evaluate(()=>__dp.addTodo('开会'));
+  for(const time of ['10:11','10:12']){
+    await page.tap('#tdHome [data-set]');
+    await page.fill('#ttTime',time);
+    await page.tap('#ttSave');
+    await page.clock.fastForward(60000);
+    assert.ok(await page.isVisible('#alarm.on'),time);
+    await page.tap('#alOk');
+  }
+  await page.clock.fastForward(86400000);
+  assert.equal(await page.isVisible('#alarm.on'),false);
+});
+
+test('重复粘贴同一门课只添加一次，不合并不同周次或地点',async ()=>{
+  await open();
+  await page.tap('[data-pg="pgWeek"]');
+  const lines=['周一 第1节 数学 @A 1-2周','周一 第1节 数学 @A 1-2周',
+               '周一 第1节 数学 @A 3-4周','周一 第1节 数学 @B 1-2周'];
+  for(let i=0;i<2;i++){
+    await page.fill('#bulk',lines.join('\n'));
+    await page.tap('#btnBulk');
+    assert.equal(await page.locator('#wkList [data-del]').count(),3);
+  }
+});
+
+test('损坏的备份不能覆盖当前数据，正确备份可以恢复',async ()=>{
+  await open();
+  await page.evaluate(()=>__dp.addTodo('保留我'));
+  const saved=await page.evaluate(()=>localStorage.getItem('dayplan.v2'));
+  await page.tap('[data-pg="pgSet"]');
+  const upload=buffer=>page.setInputFiles('#fileIn',{name:'backup.json',mimeType:'application/json',buffer:Buffer.from(buffer)});
+  await upload(JSON.stringify({settings:{},week:{1:'错误'},todos:[]}));
+  await page.waitForSelector('#toast.on');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('dayplan.v2')),saved);
+  await page.evaluate(()=>__dp.addTodo('临时'));
+  await upload(saved);
+  await page.waitForFunction(()=>__dp.todos().length===1);
+  await page.reload();
+  assert.equal(await page.innerText('#tdHome .tt'),'保留我');
+});
+
+test('存储已满时显示持续提示，写入恢复后提示消失',async ()=>{
+  await open();
+  await page.evaluate(()=>{
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = ()=>{ throw new DOMException('full','QuotaExceededError'); };
+    try{ __dp.addTodo('写入失败'); } finally { Storage.prototype.setItem=write; }
+  });
+  assert.match(await page.innerText('#storageWarning'),/没有存到设备/);
+  await page.evaluate(()=>__dp.addTodo('恢复'));
+  assert.equal(await page.innerText('#storageWarning'),'');
+  await page.reload();
+  assert.equal(await page.locator('#tdHome .td').count(),2);
+});
+
+test('手动调整课时后重排不还原旧课，过期的待办时间不能保存', async ()=>{
+  await open();
+  await page.evaluate(()=>__dp.week({1:[{id:'m',name:'数学',start:'08:00',end:'09:00'}]}));
+  await page.tap('#tl .b-class');
+  await page.fill('#edStart','14:00');
+  await page.fill('#edEnd','15:30');
+  await page.tap('#edSave');
+  await page.tap('#btnRegen');
+  await page.reload();
+  const classes = await page.evaluate(()=>__dp.state.days['2026-09-07'].filter(b=>b.type==='class'));
+  assert.equal(classes.length,1);
+  assert.equal(classes[0].s,840);
+  await page.evaluate(()=>__dp.addTodo('交作业'));
+  await page.tap('#tdHome [data-set]');
+  await page.fill('#ttTime','09:00');
+  await page.tap('#ttSave');
+  assert.match(await page.innerText('#toast'),/时间已过/);
+  await page.fill('#ttDate','2026-09-08');
+  await page.tap('#ttSave');
+  assert.equal(await page.evaluate(()=>__dp.todos()[0].remindOn),'2026-09-08');
+});
+
+test('无法解析的旧存档可原样导出，不会被启动流程或添加待办覆盖',async ()=>{
+  await open();
+  const broken = '{"settings": {"wake":"07:00"';
+  await page.evaluate(raw=>localStorage.setItem('dayplan.v2',raw),broken);
+  await page.reload();
+  await page.evaluate(()=>__dp.addTodo('临时记录'));
+  assert.match(await page.innerText('#storageWarning'),/已暂停保存/);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('dayplan.v2')),broken);
+  await page.tap('[data-pg="pgSet"]');
+  const download = page.waitForEvent('download');
+  await page.tap('#btnExport');
+  assert.equal(await readFile(await (await download).path(),'utf8'),broken);
 });
