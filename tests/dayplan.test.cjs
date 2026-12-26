@@ -33,11 +33,12 @@ after(async () => {
   await browser?.close();
 });
 afterEach(async () => {
-  await page?.close();
+  await page?.context().close();
   assert.deepEqual(errors, []);
 });
 async function open(seedCaches = false) {
-  page = await browser.newPage({viewport: {width: 390, height: 844}, isMobile:true, hasTouch:true, locale:'zh-CN'});
+  const context = await browser.newContext({viewport: {width: 390, height: 844}, isMobile:true, hasTouch:true, locale:'zh-CN'});
+  page = await context.newPage();
   errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.setDefaultTimeout(5000);
@@ -440,4 +441,153 @@ test('无法解析的旧存档可原样导出，不会被启动流程或添加�
   const download = page.waitForEvent('download');
   await page.tap('#btnExport');
   assert.equal(await readFile(await (await download).path(),'utf8'),broken);
+});
+
+test('五分钟到点不替用户完成整段学习，确认后才写入回顾',async ()=>{
+  await open();
+  await page.evaluate(()=>{
+    __dp.state.days['2026-09-07']=[{id:'study',type:'deep',name:'高数',s:600,e:690}];
+    __dp.goto('2026-09-07');
+  });
+  await page.tap('#btnKick');
+  await page.clock.fastForward(301000);
+  assert.deepEqual(await page.evaluate(()=>__dp.state.history),{});
+  assert.equal(await page.innerText('#kNum'),'0:00');
+  await page.tap('#kDone');
+  assert.equal(await page.evaluate(()=>__dp.state.history['2026-09-07'][0].min),90);
+  await page.reload();
+  assert.equal(await page.locator('#tl .chk.done').count(),1);
+});
+
+test('五分钟启动可完成待办，提前停止不勾选',async ()=>{
+  await open();
+  await page.evaluate(()=>__dp.addTodo('交作业'));
+  await page.tap('#btnKick');
+  await page.tap('#kStop');
+  assert.equal(await page.evaluate(()=>__dp.todos()[0].done),false);
+  await page.tap('#btnKick');
+  await page.tap('#kDone');
+  await page.reload();
+  assert.equal(await page.evaluate(()=>__dp.todos()[0].done),true);
+});
+
+test('跨午夜计时仍记录在开始日，课表跟随新星期',async ()=>{
+  await open();
+  await page.clock.fastForward('13:48:00');
+  await page.evaluate(()=>{
+    __dp.state.days['2026-09-07']=[{id:'late',type:'light',name:'晚间复习',s:1410,e:1440}];
+    __dp.goto('2026-09-07');
+  });
+  await page.tap('#btnKick');
+  await page.clock.fastForward(180000);
+  await page.tap('#kDone');
+  assert.deepEqual(await page.evaluate(()=>__dp.state.done),{'2026-09-07':['late']});
+  await page.tap('[data-pg="pgWeek"]');
+  assert.match(await page.getAttribute('#chips .on','aria-label'),/周二/);
+});
+
+test('稍后提醒期间勾选待办，不再响第二次',async ()=>{
+  await open();
+  await page.evaluate(()=>__dp.addTodo('寄信'));
+  await page.tap('#tdHome [data-set]');
+  await page.fill('#ttTime','10:11');
+  await page.tap('#ttSave');
+  await page.clock.fastForward(61000);
+  await page.tap('#alSnooze');
+  await page.tap('#tdHome [data-tg]');
+  await page.clock.fastForward(301000);
+  assert.equal(await page.isVisible('#alarm.on'),false);
+});
+
+test('计时期间的到点提醒可直接关闭，计时不受影响',async ()=>{
+  await open();
+  await page.evaluate(()=>{
+    __dp.addTodo('还书');
+    __dp.todos()[0].atMin=611;
+  });
+  await page.tap('#btnKick');
+  await page.clock.fastForward(61000);
+  assert.ok(await page.evaluate(()=>{const r=document.getElementById('alOk').getBoundingClientRect();
+    return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.id==='alOk';}));
+  await page.tap('#alOk');
+  assert.ok(await page.isVisible('#kickmask.on'));
+  await page.tap('#kStop');
+});
+
+async function secondTab(){
+  const other = await page.context().newPage();
+  other.setDefaultTimeout(5000);
+  other.on('pageerror',e=>errors.push(e.message));
+  await other.goto(url);
+  return other;
+}
+
+test('同一浏览器两个页面交替添加待办，刷新后两条都存在',async ()=>{
+  await open();
+  const other=await secondTab();
+  await page.evaluate(()=>__dp.addTodo('第一条'));
+  await other.evaluate(()=>__dp.addTodo('第二条'));
+  await page.reload();
+  assert.deepEqual(await page.evaluate(()=>__dp.todos().map(t=>t.text)),['第二条','第一条']);
+  await other.close();
+});
+
+test('另一个页面改动日程时保留草稿，旧编辑不能覆盖新内容',async ()=>{
+  await open();
+  await page.tap('#btnRegen');
+  const other=await secondTab();
+  await page.bringToFront();
+  await page.locator('#tl .card').first().tap();
+  await page.fill('#edName','草稿');
+  await other.bringToFront();
+  await other.locator('#tl .card').first().tap();
+  await other.fill('#edName','新名称');
+  await other.tap('#edSave');
+  await other.waitForFunction(()=>!history.state?.sheet);
+  await page.bringToFront();
+  await page.tap('#edSave');
+  assert.ok(await page.isVisible('#sheet.on'));
+  assert.equal(await page.inputValue('#edName'),'草稿');
+  assert.match(await page.innerText('#toast'),/其他页面/);
+  await page.tap('#sheetClose');
+  assert.equal(await page.locator('#tl .nm').first().innerText(),'新名称');
+  await other.close();
+});
+
+test('跨午夜课程提前提醒只响一次，稍后提醒按剩余时间显示',async ()=>{
+  await open();
+  await page.evaluate(()=>__dp.week({2:[{
+    id:'night',name:'跨时区网课',start:'00:05',end:'00:55'
+  }]}));
+  await page.clock.fastForward('13:45:00');
+  assert.equal(await page.innerText('#alName'),'10 分钟后上课');
+  assert.equal(await page.innerText('#alTime'),'00:05');
+  assert.equal(await page.evaluate(()=>__dp.state.days['2026-09-08']),undefined);
+  await page.tap('#alSnooze');
+  await page.clock.fastForward(301000);
+  assert.equal(await page.innerText('#alName'),'5 分钟后上课');
+  await page.tap('#alSnooze');
+  await page.clock.fastForward(300000);
+  assert.equal(await page.innerText('#alName'),'跨时区网课');
+  await page.tap('#alOk');
+  assert.equal(await page.isVisible('#alarm.on'),false);
+});
+
+test('编辑期间另一页新增无关待办，原日程仍可保存',async ()=>{
+  await open();
+  await page.tap('#btnRegen');
+  const other=await secondTab();
+  await page.bringToFront();
+  await page.locator('#tl .card').first().tap();
+  await page.fill('#edName','晨间散步');
+  await other.bringToFront();
+  await other.evaluate(()=>__dp.addTodo('买书'));
+  await page.bringToFront();
+  await page.waitForFunction(()=>__dp.todos().some(t=>t.text==='买书'));
+  await page.tap('#edSave');
+  await page.waitForFunction(()=>!history.state?.sheet);
+  await page.reload();
+  assert.equal(await page.locator('#tl .nm').first().innerText(),'晨间散步');
+  assert.equal(await page.innerText('#tdHome .tt'),'买书');
+  await other.close();
 });

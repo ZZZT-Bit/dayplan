@@ -384,7 +384,7 @@ html.sheet-open,html.sheet-open body{overflow:hidden}
   border-bottom:1px dashed var(--line)}
 
 /* alarm overlay */
-.alarm{position:fixed;inset:0;z-index:80;background:rgba(20,20,22,.95);color:#fff;
+.alarm{position:fixed;inset:0;z-index:95;background:rgba(20,20,22,.97);color:#fff;
   display:none;flex-direction:column;align-items:center;justify-content:center;
   padding:32px 26px;text-align:center}
 .alarm.on{display:flex;animation:fade .2s}
@@ -459,7 +459,10 @@ body.subpage .nowbar{display:none !important}
 .kickmask .k-num{position:absolute;inset:0;display:flex;align-items:center;
   justify-content:center;font-size:54px;font-weight:200;color:#fff;
   font-variant-numeric:tabular-nums;letter-spacing:-3px}
-.kickmask .k-tip{font-size:11.5px;color:rgba(255,255,255,.38);margin-top:6px;line-height:1.6}
+.kickmask .k-tip{font-size:13px;color:#ccd6e7;margin-top:6px;line-height:1.6}
+.kickmask,.alarm{overflow-y:auto;overscroll-behavior:contain;justify-content:safe center;overflow-wrap:anywhere}
+.kickmask>*,.alarm>*{flex-shrink:0;max-width:100%}
+.kickmask .k-title{color:#d2def3;font-size:14px}
 .kickmask .k-acts{display:flex;gap:12px;margin-top:28px;width:100%;max-width:300px}
 .kickmask .k-acts button{flex:1;border:none;border-radius:12px;padding:13px;
   font-size:14px;font-weight:600;font-family:inherit;cursor:pointer}
@@ -845,7 +848,7 @@ body.keyboard .toast{bottom:calc(var(--keyboard,0px) + 14px)!important}
 
 <!-- 5 分钟启动计时 -->
 <div class="kickmask" id="kickmask">
-  <div class="k-title">只做 5 分钟</div>
+  <div class="k-title" id="kTitle" role="status">只做 5 分钟</div>
   <div class="k-task" id="kTask">—</div>
   <div class="k-ring">
     <svg width="172" height="172">
@@ -855,7 +858,7 @@ body.keyboard .toast{bottom:calc(var(--keyboard,0px) + 14px)!important}
     </svg>
     <div class="k-num" id="kNum">5:00</div>
   </div>
-  <div class="k-tip">时间到了就可以停。但通常你会想继续。</div>
+  <div class="k-tip" id="kTip"></div>
   <div class="k-acts">
     <button class="k-go" id="kStop">停一下</button>
     <button class="k-stop" id="kDone">做完了</button>
@@ -1022,17 +1025,35 @@ function defaultState(){
 let state = defaultState();
 let readFailed = false;
 let unreadableData = null;
+let lastStored = null;
+let unsaved = false;
 function storageWarning(message){
   const el = $('storageWarning');
   el.textContent = message;
   el.className = message ? 'banner banner-warn' : '';
 }
+function writeState(next){
+  const raw = JSON.stringify(next);
+  localStorage.setItem(KEY, raw);
+  lastStored = raw;
+  unsaved = false;
+  storageWarning('');
+}
+function warnConcurrentChange(){
+  storageWarning('其他页面也修改了数据，本页修改尚未保存。请先导出本页备份，再刷新查看最新数据。');
+}
 function save(){
   if(readFailed) return;
   try{
-    localStorage.setItem(KEY, JSON.stringify(state));
-    storageWarning('');
+    // 页面可能在后台暂停，storage 事件尚未来得及处理。
+    if(localStorage.getItem(KEY)!==lastStored){
+      unsaved = true;
+      warnConcurrentChange();
+      return;
+    }
+    writeState(state);
   }catch(e){
+    unsaved = true;
     storageWarning('这次修改没有存到设备。请先到设置导出备份，再检查可用空间和浏览器存储权限。');
   }
 }
@@ -1106,6 +1127,7 @@ function load(){
   let raw;
   try{
     raw = localStorage.getItem(KEY);
+    lastStored = raw;
     if(!raw) return false;
     state = readState(raw);
     return true;
@@ -1119,12 +1141,49 @@ function load(){
   }
 }
 
+// 只接受最新快照，防止较早排队的事件把页面回滚。失败的本地写入仍可导出。
+function syncStored(){
+  let raw, next;
+  try{
+    raw = localStorage.getItem(KEY);
+    if(raw===lastStored || readFailed) return;
+    if(unsaved){ warnConcurrentChange(); return; }
+    next = raw===null ? defaultState() : readState(raw);
+  }catch(e){
+    storageWarning('无法同步其他页面的存档，本页内容已保留。');
+    return;
+  }
+  const periodsChanged = JSON.stringify(next.settings.pcfg)!==JSON.stringify(state.settings.pcfg);
+  state = next;
+  lastStored = raw;
+  storageWarning('');
+  // 旧的撤销回调可能引用已被另一页修改过的数组。
+  clearTimeout(toastT);
+  $('toast').classList.remove('on');
+  $('toast').replaceChildren();
+  if(periodsChanged){
+    pSel = {a:-1,b:-1};
+    if($('periodsBox').style.display!=='none') renderPeriodEditor();
+  }
+  renderAll();
+}
+
+function currentItem(original,items){
+  const live = items?.find(x=>x.id===original.id);
+  if(!live || JSON.stringify(live)!==JSON.stringify(original)){
+    toast('其他页面已修改或删除这条记录。请保留草稿，关闭后重新打开。');
+    return null;
+  }
+  return live;
+}
+
 /* ---------------- 待办 ----------------
    { id, text, done, at(创建时间戳), day(创建日 YYYY-MM-DD) } */
 function todoList(){ return state.todos; }
 function addTodo(text){
   const t = String(text||'').trim();
   if(!t) return false;
+  syncStored();
   state.todos.unshift({ id:uid(), text:t, done:false, at:Date.now(), day:todayStr() });
   save(); renderTodo();
   return true;
@@ -1181,7 +1240,7 @@ function bindTodoRows(scope){
 }
 /* 给待办设时间点：到点会响铃提醒 */
 function openTodoTime(id){
-  const t = (state.todos||[]).find(x=>x.id===id);
+  let t = state.todos.find(x=>x.id===id);
   if(!t) return;
   const cur = t.atMin != null ? pad(Math.floor(t.atMin/60))+':'+pad(t.atMin%60) : '';
   const sh = $('sheetIn');
@@ -1197,6 +1256,10 @@ function openTodoTime(id){
     '<div class="hint">仅在所选日期提醒一次。请保持页面打开，日历导出不包含待办。</div>';
   $('ttDate').value = t.remindOn>=todayStr() ? t.remindOn : todayStr();
   $('ttSave').onclick = ()=>{
+    syncStored();
+    const live = currentItem(t,state.todos);
+    if(!live) return;
+    t = live;
     const v = $('ttTime').value, ds = $('ttDate').value;
     if(!v || !ds){ toast('请填写日期和时间'); return; }
     if(ds<todayStr() || (ds===todayStr() && t2m(v)<Math.floor(nowMin()))){
@@ -1209,8 +1272,11 @@ function openTodoTime(id){
     toast((ds===todayStr()?'今天':ds)+' '+v+' 提醒');
   };
   $('ttClear').onclick = ()=>{
-    delete t.atMin;
-    delete t.remindOn;
+    syncStored();
+    const live = currentItem(t,state.todos);
+    if(!live) return;
+    delete live.atMin;
+    delete live.remindOn;
     save(); closeSheet(); renderTodo();
     toast('已取消提醒');
   };
@@ -1808,13 +1874,19 @@ function dailyLine(pct, lv, left, dow){
    设计意图：拖延的阻力在「开始」这一刻，不在过程。
    所以把承诺降到 5 分钟——小到无法拒绝。到时间就给停的权力。
    真实数据表明，一旦开始，多数人会继续下去；但不继续也没关系。 */
-let kickTimer = null, kickEnd = 0, kickTotal = 300, kickBlockId = null;
+const kickTotal = 300;
+let kickTimer = null, kickEnd = 0, kickTarget = null;
 
-function startKick(label, blockId){
-  $('kTask').textContent = label;
+function startKick(ds, block, todo){
+  kickTarget = block ? {ds, id:block.id, name:block.name, start:block.s, end:block.e}
+    : todo ? {todoId:todo.id, name:todo.text} : null;
+  $('kTask').textContent = kickTarget?.name || '今天想推进的那件事';
+  $('kTitle').textContent = '只做 5 分钟';
+  $('kTip').textContent = kickTarget ? '计时结束后，由你确认是否完成。' : '自由计时，不计入完成记录。';
+  $('kStop').textContent = '停一下';
+  $('kDone').hidden = !kickTarget;
+  $('kDone').textContent = block ? '完成整段' : '完成待办';
   $('kickmask').classList.add('on');
-  kickBlockId = blockId;
-  kickTotal = 300;
   kickEnd = Date.now() + kickTotal*1000;
   tickKick();
   clearInterval(kickTimer);
@@ -1831,25 +1903,40 @@ function tickKick(){
     ring.setAttribute('stroke-dasharray', C.toFixed(1));
     ring.setAttribute('stroke-dashoffset', (C*(1 - left/(kickTotal*1000))).toFixed(1));
   }
-  if(left <= 0){ stopKick(true, true); }
+  if(left <= 0){
+    clearInterval(kickTimer); kickTimer = null;
+    $('kTitle').textContent = '5 分钟到了';
+    $('kTip').textContent = kickTarget ? '还没做完也没关系，可以先返回。' : '休息一下，或继续手上的事。';
+    $('kStop').textContent = '返回计划';
+    if(navigator.vibrate) try{ navigator.vibrate(60); }catch(e){}
+  }
 }
-function stopKick(done, auto){
+function stopKick(done){
   clearInterval(kickTimer); kickTimer = null;
   $('kickmask').classList.remove('on');
-  if(done && kickBlockId){
-    const ds = todayStr();
-    const arr = state.done[ds] || (state.done[ds]=[]);
-    if(!arr.includes(kickBlockId)){
-      arr.push(kickBlockId);
-      const b = (state.days[ds]||[]).find(x=>x.id===kickBlockId);
-      recordDone(ds, b);
-      save(); renderToday();
-    }
+  const target = kickTarget;
+  kickTarget = null;
+  if(!done || !target) return;
+  syncStored();
+  if(target.todoId){
+    const todo = state.todos.find(t=>t.id===target.todoId);
+    if(!todo || todo.text!==target.name){ toast('待办已变更，未打卡'); return; }
+    if(!todo.done) toggleTodo(todo.id);
+    toast('待办已完成');
+    return;
   }
-  if(auto) toast('5 分钟到。想继续就继续，不想就停。');
-  else if(done) toast('✓ 记下了');
-  else toast('停了也算数。下次再来。');
-  kickBlockId = null;
+  const {ds,id,name,start,end} = target;
+  const block = state.days[ds]?.find(b=>b.id===id);
+  if(!block || block.name!==name || block.s!==start || block.e!==end){
+    toast('原安排已变更，未打卡'); return;
+  }
+  const arr = state.done[ds] || (state.done[ds]=[]);
+  if(!arr.includes(id)){
+    arr.push(id);
+    recordDone(ds,block);
+    save(); renderToday();
+  }
+  toast('已完成 · '+name);
 }
 
 /* ---------------- 本周回顾 ----------------
@@ -2329,14 +2416,9 @@ function renderPeriods(){
 }
 
 /* ---------------- editing ---------------- */
-let editId = null;
-
 function openEdit(id){
-  const blocks = planOf(curDate);
-  const b = blocks.find(x=>x.id===id);
+  const b = planOf(curDate).find(x=>x.id===id);
   if(!b) return;
-  editId = id;
-  const T = TYPES[b.type] || TYPES.other;
   const sh = $('sheetIn');
   sh.innerHTML =
     '<h3>编辑这一段</h3>'+
@@ -2371,17 +2453,24 @@ function openEdit(id){
     if(!$('edStart').value || !$('edEnd').value){ toast('请填写起止时间'); return; }
     const s = t2m($('edStart').value), e = t2m($('edEnd').value);
     if(e<=s){ toast('结束时间要晚于开始时间'); return; }
+    syncStored();
+    const blocks = state.days[curDate];
+    const live = currentItem(b,blocks);
+    if(!live) return;
     if(b.s!==s || b.type!==chosen) resetReminder(curDate,b.id+'@start',b.id+'@lead');
-    b.type = chosen;
-    b.name = ($('edName').value||'').trim() || defaultName(chosen);
-    b.place = $('edPlace') ? $('edPlace').value.trim() : '';
-    b.s = s; b.e = e; b.auto = false;
+    live.type = chosen;
+    live.name = ($('edName').value||'').trim() || defaultName(chosen);
+    live.place = $('edPlace') ? $('edPlace').value.trim() : '';
+    live.s = s; live.e = e; live.auto = false;
     blocks.sort((x,y)=>x.s-y.s);
     syncHistoryMinutes(curDate);   // 改时间/类型后，历史跟着更新
     save(); closeSheet(); renderToday(); toast('已保存');
   };
   $('edDel').onclick = ()=>{
+    syncStored();
     const ds = curDate;
+    const blocks = state.days[ds];
+    if(!currentItem(b,blocks)) return;
     state.days[ds] = blocks.filter(x=>x.id!==id);
     save(); closeSheet(); renderToday();
     toastUndo('已删除这段安排', ()=>{
@@ -2403,7 +2492,6 @@ function defaultName(t){
 }
 
 function openAdd(){
-  const blocks = planOf(curDate);
   const nm = Math.min(1435, Math.round(nowMin()/5)*5);
   const sh = $('sheetIn');
   sh.innerHTML =
@@ -2462,6 +2550,8 @@ function openAdd(){
       : Math.min(s + durMin, 1439);
     if(e<=s){ toast('结束时间要晚于开始时间'); return; }
     const nmTxt = ($('edName').value||'').trim()||defaultName(chosen);
+    syncStored();
+    const blocks = planOf(curDate);
     const nb = { id:uid(), type:chosen, name:nmTxt, place:'', s, e, auto:false };
     // 保留同一时段的手动安排、其他课和已完成记录，只移除撞车的自动块。
     let dropped = 0;
@@ -2563,8 +2653,9 @@ function beep(times){
 }
 
 let alarmQueue = [];
-function fireAlarm(title, desc, timeText){
-  alarmQueue.push({title, desc, timeText});
+function fireAlarm(title, desc, timeText, stillActive = ()=>true, classAt = null){
+  if(!stillActive()) return;
+  alarmQueue.push({title, desc, timeText, stillActive, classAt});
   showNextAlarm();
   beep(4);
   if(navigator.vibrate) try{ navigator.vibrate([300,150,300,150,300]); }catch(e){}
@@ -2573,10 +2664,11 @@ function fireAlarm(title, desc, timeText){
   }
 }
 function showNextAlarm(){
+  while(alarmQueue.length && !alarmQueue[0].stillActive()) alarmQueue.shift();
   const a = alarmQueue[0];
-  if(!a) return;
+  if(!a){ $('alarm').classList.remove('on'); return; }
   $('alTime').textContent = a.timeText;
-  $('alName').textContent = a.title;
+  $('alName').textContent = a.classAt ? leadTitle(a.classAt) : a.title;
   $('alDesc').textContent = a.desc;
   $('alarm').classList.add('on');
 }
@@ -2590,7 +2682,12 @@ $('alSnooze').onclick = ()=>{
   const a = alarmQueue.shift();
   $('alarm').classList.remove('on');
   if(a){
-    setTimeout(()=> fireAlarm(a.title, a.desc + '（稍后提醒）', m2t(nowMin())), 5*60*1000);
+    setTimeout(()=>{
+      syncStored();
+      const desc = a.desc.endsWith('（稍后提醒）') ? a.desc : a.desc+'（稍后提醒）';
+      const title = a.classAt ? leadTitle(a.classAt) : a.title;
+      fireAlarm(title,desc,a.classAt ? a.timeText : m2t(nowMin()),a.stillActive,a.classAt);
+    }, 5*60*1000);
     toast('5 分钟后提醒');
   }
   if(alarmQueue.length) showNextAlarm();
@@ -2600,7 +2697,30 @@ function resetReminder(ds,...keys){
   if(state.notified[ds]) state.notified[ds] = state.notified[ds].filter(k=>!keys.includes(k));
 }
 
+function leadTitle(classAt){
+  return Math.max(1,Math.ceil((classAt-Date.now())/60000))+' 分钟后上课';
+}
+
+function checkClassLead(ds,blocks,lead){
+  for(const {id,type,s,name,place} of blocks){
+    if(type!=='class' || state.done[ds]?.includes(id)) continue;
+    const key = id+'@lead';
+    if(state.notified[ds]?.includes(key)) continue;
+    const classAt = parseYmd(ds).setMinutes(s);
+    const elapsed = Date.now() - (classAt - lead*60000);
+    if(elapsed<0 || elapsed>=72000 || Date.now()>=classAt) continue;
+    const noted = state.notified[ds] || (state.notified[ds]=[]);
+    noted.push(key);
+    fireAlarm(leadTitle(classAt),name+(place?' @'+place:''),m2t(s),
+      ()=>Date.now()<classAt && +state.settings.lead===lead &&
+        planOf(ds,false).some(x=>x.id===id && x.type==='class' && x.s===s && x.name===name),classAt);
+    save();
+  }
+}
+
 function checkAlarms(){
+  syncStored();
+  if(alarmQueue.length) showNextAlarm();
   const ds = todayStr();
   const blocks = planOf(ds);
   const nm = nowMin();
@@ -2613,20 +2733,22 @@ function checkAlarms(){
     const k1 = b.id+'@start';
     if(!noted.includes(k1) && nm >= b.s && nm - b.s < 1.2){
       noted.push(k1);
-      fireAlarm(b.name, TYPES[b.type].label + (b.place? ' · '+b.place : '') + ' · ' + durText(b.e-b.s), m2t(b.s));
+      const {id,s,name} = b;
+      fireAlarm(name, TYPES[b.type].label + (b.place? ' · '+b.place : '') + ' · ' + durText(b.e-b.s), m2t(s),
+        ()=>!state.done[ds]?.includes(id) && state.days[ds]?.some(x=>x.id===id && x.s===s && x.name===name));
       save();
     }
-    // 上课提前提醒
-    if(b.type==='class' && lead>0){
-      const k2 = b.id+'@lead';
-      const at = b.s - lead;
-      if(!noted.includes(k2) && nm >= at && nm - at < 1.2){
-        noted.push(k2);
-        fireAlarm(lead+' 分钟后上课', b.name + (b.place? ' @'+b.place : ''), m2t(b.s));
-        save();
-      }
-    }
   });
+  if(lead>0){
+    checkClassLead(ds,blocks,lead);
+    // 午夜前的提前提醒按课程日期去重，只预览明天，不写入整天的计划。
+    if(nm+lead>=1440){
+      const tomorrow = parseYmd(ds);
+      tomorrow.setDate(tomorrow.getDate()+1);
+      const next = ymd(tomorrow);
+      checkClassLead(next,planOf(next,false),lead);
+    }
+  }
 
   // 带时间点的待办也要响（比如「20:00 给学长发邮件」）
   (state.todos||[]).forEach(t=>{
@@ -2635,7 +2757,9 @@ function checkAlarms(){
     if(noted.includes(k)) return;
     if(nm >= t.atMin && nm - t.atMin < 1.2){
       noted.push(k);
-      fireAlarm('待办提醒', t.text, m2t(t.atMin));
+      const {id,atMin} = t;
+      fireAlarm('待办提醒',t.text,m2t(atMin),()=>state.todos.some(x=>
+        x.id===id && !x.done && x.atMin===atMin && (x.remindOn||x.day)===ds));
       save();
     }
   });
@@ -2988,9 +3112,12 @@ function bindSettings(){
     $(id).onchange = ()=>{
       state.settings[num[id]] = +$(id).value;
       if(id==='sLead'){
-        const ds = todayStr();
-        for(const b of state.days[ds]||[]){
-          if(b.type==='class' && b.s>nowMin()) resetReminder(ds,b.id+'@lead');
+        const today = todayStr();
+        for(const ds of Object.keys(state.notified)){
+          if(ds<today) continue;
+          for(const b of planOf(ds,false)){
+            if(b.type==='class' && (ds>today || b.s>nowMin())) resetReminder(ds,b.id+'@lead');
+          }
         }
         save(); toast('已更新提醒时间'); return;
       }
@@ -3038,7 +3165,7 @@ function bindSettings(){
       try{ next = readState(r.result); }
       catch(err){ toast('备份格式不对，原数据已保留'); return; }
       next.seeded = false;
-      try{ localStorage.setItem(KEY, JSON.stringify(next)); }
+      try{ writeState(next); }
       catch(err){ toast('无法保存备份，原数据已保留'); return; }
       state = next;
       readFailed = false;
@@ -3154,18 +3281,13 @@ function bindStatic(){
   $('btnKick').onclick = ()=> {
     initAudio();
     const nm = nowMin();
-    const bs = planOf(todayStr());
+    const ds = todayStr();
+    const bs = planOf(ds);
     // 优先：当前进行中的学习块 → 最近的未完成学习块 → 最近未完成待办
-    const study = bs.filter(b=>['deep','practice','light'].includes(b.type));
-    let target = study.find(b=> nm>=b.s && nm<b.e && !(state.done[todayStr()]||[]).includes(b.id))
-              || study.find(b=> b.s > nm && !(state.done[todayStr()]||[]).includes(b.id))
-              || study.filter(b=>!(state.done[todayStr()]||[]).includes(b.id)).pop();
-    let label = target ? target.name : '';
-    if(!label){
-      const td = state.todos.filter(t=>!t.done)[0];
-      label = td ? td.text : '今天想推进的那件事';
-    }
-    startKick(label, target ? target.id : null);
+    const study = bs.filter(b=>['deep','practice','light'].includes(b.type) && !state.done[ds]?.includes(b.id));
+    const target = study.find(b=>nm<b.e) || study.at(-1);
+    const todo = state.todos.find(t=>!t.done && (!t.remindOn || t.remindOn<=ds));
+    startKick(ds,target,todo);
   };
   $('kStop').onclick = ()=> stopKick(false);
   $('kDone').onclick = ()=> stopKick(true);
@@ -3295,14 +3417,19 @@ if(state.seeded){
 bindStatic();
 renderAll();
 checkAlarms();
+window.addEventListener('storage', e=>{
+  if(e.key===KEY || e.key===null) syncStored();
+});
+window.addEventListener('pageshow',syncStored);
 
 // 跨天自愈：应用一直开着过零点时，自动切到新的一天
 let lastSeenDay = todayStr();
 function checkDayRollover(){
   const now = todayStr();
   if(now !== lastSeenDay && !$('sheet').classList.contains('on')){
+    if(curDate===lastSeenDay) curDate = now;
+    if(curDow===dowOf(lastSeenDay) && !$('pgWeek').classList.contains('on')) curDow=dowOf(now);
     lastSeenDay = now;
-    curDate = now;                       // 跟着翻页，别停在昨天
     renderAll();
     toast('新的一天 · 第 '+weekOfDate(now)+' 周');
   }
@@ -3319,6 +3446,7 @@ setInterval(checkAlarms, 15000);
 // 从后台切回来时刷新
 document.addEventListener('visibilitychange', ()=>{
   if(!document.hidden){
+    syncStored();
     checkDayRollover();
     if(curDate === todayStr()) renderToday();
     checkAlarms();
